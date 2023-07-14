@@ -8,6 +8,7 @@ import (
 	jsonpatch "github.com/evanphx/json-patch"
 	"github.com/google/uuid"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	types "k8s.io/apimachinery/pkg/types"
 	strategicpatch "k8s.io/apimachinery/pkg/util/strategicpatch"
@@ -15,7 +16,7 @@ import (
 	"k8s.io/klog/v2"
 	workv1client "open-cluster-management.io/api/client/work/clientset/versioned/typed/work/v1"
 	workv1 "open-cluster-management.io/api/work/v1"
-	"open-cluster-management.io/work/pkg/clients/mqclients/encoder"
+	"open-cluster-management.io/work/pkg/clients/mqclients/payload"
 )
 
 // MQManifestWorks implements ManifestWorkInterface
@@ -72,12 +73,13 @@ func (mw *MQManifestWorks) Update(ctx context.Context, manifestWork *workv1.Mani
 
 	// the manifest work is deleting and its finalizers are removed, delete it safely
 	if !updatedObj.DeletionTimestamp.IsZero() && len(updatedObj.Finalizers) == 0 {
-		// update status hash to make sure hub can receive the delete status
-		hash, err := encoder.GetStatusHash(updatedObj)
-		if err != nil {
-			return nil, err
-		}
-		updatedObj.Annotations = map[string]string{"statushash": hash}
+		// mark the work is deleted
+		meta.SetStatusCondition(&updatedObj.Status.Conditions, metav1.Condition{
+			Type:    payload.ManifestDeleted,
+			Status:  metav1.ConditionTrue,
+			Reason:  "ManifestsDeleted",
+			Message: fmt.Sprintf("The manifests are deleted from the cluster %s", updatedObj.Namespace),
+		})
 
 		if err := mw.client.mqClient.Publish(ctx, updatedObj); err != nil {
 			// TODO think about how to handle this error
@@ -85,7 +87,7 @@ func (mw *MQManifestWorks) Update(ctx context.Context, manifestWork *workv1.Mani
 			return manifestWork, nil
 		}
 
-		klog.Infof("Deleting manifest work, %v", updatedObj.ObjectMeta)
+		klog.Infof("Deleting manifest work, %+v", updatedObj.ObjectMeta)
 		mw.client.watcher.Receive(watch.Event{
 			Type:   watch.Deleted,
 			Object: updatedObj,
@@ -94,7 +96,7 @@ func (mw *MQManifestWorks) Update(ctx context.Context, manifestWork *workv1.Mani
 		return updatedObj, nil
 	}
 
-	klog.Infof("Updating manifest work, %v", updatedObj.ObjectMeta)
+	klog.Infof("Updating manifest work, %+v", updatedObj.ObjectMeta)
 	mw.client.watcher.Receive(watch.Event{
 		Type:   watch.Modified,
 		Object: updatedObj,
@@ -108,12 +110,6 @@ func (mw *MQManifestWorks) UpdateStatus(ctx context.Context, manifestWork *workv
 	defer mw.client.Unlock()
 
 	updatedObj := manifestWork.DeepCopy()
-	hash, err := encoder.GetStatusHash(updatedObj)
-	if err != nil {
-		return nil, err
-	}
-
-	updatedObj.Annotations = map[string]string{"statushash": hash}
 	if err := mw.client.mqClient.Publish(ctx, updatedObj); err != nil {
 		// TODO think about how to handle this error
 		klog.Errorf("failed to update status, %v", err)
