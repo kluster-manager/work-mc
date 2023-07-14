@@ -1,9 +1,11 @@
 package encoder
 
 import (
-	"encoding/json"
 	"fmt"
-	"strconv"
+	"time"
+
+	cloudevents "github.com/cloudevents/sdk-go/v2"
+	"github.com/google/uuid"
 
 	workv1 "open-cluster-management.io/api/work/v1"
 
@@ -11,10 +13,8 @@ import (
 )
 
 type Encoder interface {
-	EncodeSpec(*workv1.ManifestWork) ([]byte, error)
-	EncodeStatus(*workv1.ManifestWork) ([]byte, error)
-	EncodeSpecResyncRequest(*payload.ManifestVersionList) ([]byte, error)
-	EncodeStatusResyncRequest(*payload.ManifestStatusHashList) ([]byte, error)
+	EncodeSpec(*workv1.ManifestWork) (*cloudevents.Event, error)
+	EncodeStatus(*workv1.ManifestWork) (*cloudevents.Event, error)
 }
 
 type MQTTEncoder struct {
@@ -27,53 +27,50 @@ func NewMQTTEncoder(clusterName string) *MQTTEncoder {
 	}
 }
 
-func (e *MQTTEncoder) EncodeSpec(work *workv1.ManifestWork) ([]byte, error) {
-	resourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse resource version, %v", err)
-	}
+func (e *MQTTEncoder) EncodeSpec(work *workv1.ManifestWork) (*cloudevents.Event, error) {
+	evt := cloudevents.NewEvent()
+	evt.SetID(uuid.New().String())
+	evt.SetTime(time.Now())
+	evt.SetDataContentType("application/json")
+	evt.SetType("io.open-cluster-management.v1.manifestwork.spec.created")
+	evt.SetSource("manifestworkreplicaset-controller")
+	evt.SetExtension("resourceID", string(work.UID))
+	evt.SetExtension("resourceVersion", work.ResourceVersion)
 
 	if !work.DeletionTimestamp.IsZero() {
-		manifestPayload := &payload.Manifest{
-			ResourceID:        string(work.UID),
-			ResourceVersion:   resourceVersion,
-			DeletionTimestamp: work.DeletionTimestamp,
+		evt.SetExtension("deletionTimestamp", work.DeletionTimestamp.Time)
+	} else {
+		manifests := &payload.Manifest{
+			Manifests:       work.Spec.Workload.Manifests,
+			DeleteOption:    work.Spec.DeleteOption,
+			ManifestConfigs: work.Spec.ManifestConfigs,
 		}
-
-		return json.Marshal(manifestPayload)
+		if err := evt.SetData(cloudevents.ApplicationJSON, manifests); err != nil {
+			return nil, fmt.Errorf("failed to set manifests to cloud event: %v", err)
+		}
 	}
 
-	manifestPayload := &payload.Manifest{
-		ResourceID:      string(work.UID),
-		ResourceVersion: resourceVersion,
-		Manifests:       work.Spec.Workload.Manifests,
-		DeleteOption:    work.Spec.DeleteOption,
-		ManifestConfigs: work.Spec.ManifestConfigs,
-	}
-
-	return json.Marshal(manifestPayload)
+	return &evt, nil
 }
 
-func (e *MQTTEncoder) EncodeStatus(work *workv1.ManifestWork) ([]byte, error) {
-	resourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse resource version, %v", err)
+func (e *MQTTEncoder) EncodeStatus(work *workv1.ManifestWork) (*cloudevents.Event, error) {
+	evt := cloudevents.NewEvent()
+	evt.SetID(uuid.New().String())
+	evt.SetTime(time.Now())
+	evt.SetDataContentType("application/json")
+	evt.SetType("io.open-cluster-management.v1.manifestwork.status.updated")
+	evt.SetSource(e.clusterName)
+	evt.SetExtension("resourceID", string(work.UID))
+	evt.SetExtension("resourceVersion", work.ResourceVersion)
+
+	manifestsStatus := &payload.ManifestStatus{
+		Conditions:     work.Status.Conditions,
+		ResourceStatus: work.Status.ResourceStatus.Manifests,
 	}
 
-	status := &payload.ManifestStatus{
-		ResourceID:      string(work.UID),
-		ResourceVersion: resourceVersion,
-		Conditions:      work.Status.Conditions,
-		ResourceStatus:  work.Status.ResourceStatus.Manifests,
+	if err := evt.SetData(cloudevents.ApplicationJSON, manifestsStatus); err != nil {
+		return nil, fmt.Errorf("failed to set manifests status to cloud event: %v", err)
 	}
 
-	return json.Marshal(status)
-}
-
-func (e *MQTTEncoder) EncodeSpecResyncRequest(versions *payload.ManifestVersionList) ([]byte, error) {
-	return json.Marshal(versions)
-}
-
-func (e *MQTTEncoder) EncodeStatusResyncRequest(hashes *payload.ManifestStatusHashList) ([]byte, error) {
-	return json.Marshal(hashes)
+	return &evt, nil
 }

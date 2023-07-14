@@ -5,12 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
+	cemqtt "github.com/cloudevents/sdk-go/protocol/mqtt_paho/v2"
+	cloudevents "github.com/cloudevents/sdk-go/v2"
+	cecontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/eclipse/paho.golang/paho"
+	"github.com/google/uuid"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -29,33 +34,13 @@ import (
 	"open-cluster-management.io/work/pkg/spoke/controllers"
 )
 
-type DebugLogger struct{}
-
-func (l *DebugLogger) Println(v ...interface{}) {
-	klog.Infoln(v)
-}
-
-func (l *DebugLogger) Printf(format string, v ...interface{}) {
-	klog.Infof(format, v...)
-}
-
-type ErrorLogger struct{}
-
-func (l *ErrorLogger) Println(v ...interface{}) {
-	klog.Errorln(v)
-}
-
-func (l *ErrorLogger) Printf(format string, v ...interface{}) {
-	klog.Errorf(format, v...)
-}
-
 type MQTTClient struct {
 	options     *MQTTClientOptions
 	encoder     encoder.Encoder
 	decoder     decoder.Decoder
-	subClient   *paho.Client
-	pubClient   *paho.Client
-	msgChan     chan *paho.Publish
+	subClient   cloudevents.Client
+	pubClient   cloudevents.Client
+	eventChan   chan *cloudevents.Event
 	store       cache.Store
 	clusterName string
 }
@@ -65,7 +50,7 @@ func NewMQTTClient(options *MQTTClientOptions, clusterName string, restMapper me
 		options:     options,
 		encoder:     encoder.NewMQTTEncoder(clusterName),
 		decoder:     decoder.NewMQTTDecoder(clusterName, restMapper),
-		msgChan:     make(chan *paho.Publish),
+		eventChan:   make(chan *cloudevents.Event),
 		clusterName: clusterName,
 	}
 }
@@ -91,47 +76,47 @@ func (c *MQTTClient) Connect(ctx context.Context) error {
 	if len(c.clusterName) != 0 {
 		clientIDPrefix = c.clusterName
 	}
-	subClient, err := c.getConnect(
-		ctx,
-		fmt.Sprintf("%s-sub-client", clientIDPrefix),
-		paho.NewSingleHandlerRouter(func(m *paho.Publish) {
-			c.msgChan <- m
-		}),
-	)
+
+	subClient, err := c.getConnect(ctx, fmt.Sprintf("%s-sub-client", clientIDPrefix), c.options.SubQoS)
 	if err != nil {
 		return err
 	}
 
-	pubClient, err := c.getConnect(ctx, fmt.Sprintf("%s-pub-client", clientIDPrefix), nil)
+	pubClient, err := c.getConnect(ctx, fmt.Sprintf("%s-pub-client", clientIDPrefix), c.options.PubQoS)
 	if err != nil {
 		return err
 	}
 
 	c.subClient = subClient
 	c.pubClient = pubClient
+
 	return nil
 }
 
 func (c *MQTTClient) Resync(ctx context.Context) error {
 	_, _, resourceType := splitTopic(c.options.ResyncRequestTopic)
-	data, err := c.generateResyncRequest(resourceType)
+
+	evt, err := c.generateResyncRequestEvent(resourceType)
 	if err != nil {
+		klog.Errorf("failed to generate resync request event, %v", err)
 		return err
 	}
 
-	if _, err := c.pubClient.Publish(ctx, &paho.Publish{
-		Topic:   c.options.ResyncRequestTopic,
-		QoS:     byte(c.options.PubQoS),
-		Payload: data,
-	}); err != nil {
-		return err
+	if result := c.pubClient.Send(cecontext.WithTopic(ctx, c.options.ResyncRequestTopic), *evt); cloudevents.IsUndelivered(result) {
+		klog.Errorf("failed to send: %v", result)
+		return fmt.Errorf("failed to send: %v", result)
+	} else {
+		klog.Infof("Sent resync request resource type %s, reveived: %t", resourceType, cloudevents.IsACK(result))
 	}
 
-	klog.Infof("Send resync request [%s] %s", c.options.ResyncRequestTopic, string(data))
 	return nil
 }
 
 func (c *MQTTClient) Publish(ctx context.Context, work *workv1.ManifestWork) error {
+	return c.publish(ctx, work, false)
+}
+
+func (c *MQTTClient) publish(ctx context.Context, work *workv1.ManifestWork, force bool) error {
 	clusterName := c.clusterName
 	if len(clusterName) == 0 {
 		clusterName = work.Namespace
@@ -139,93 +124,87 @@ func (c *MQTTClient) Publish(ctx context.Context, work *workv1.ManifestWork) err
 	topic := strings.Replace(c.options.PubTopic, "+", clusterName, -1)
 	_, _, resourceType := splitTopic(topic)
 
-	var payload []byte
-	var err error
-	switch {
-	case resourceType == "manifests":
-		payload, err = c.generateSpecPayload(work)
-		if err != nil {
-			return err
-		}
-	case resourceType == "manifestsstatus":
-		payload, err = c.generateStatusPayload(work)
-		if err != nil {
-			return err
-		}
-	default:
-		klog.Warningf("unsupported topic type %s, topic=%s", resourceType, topic)
-		return nil
-	}
-
-	if payload == nil {
-		return nil
-	}
-
-	if _, err := c.pubClient.Publish(ctx, &paho.Publish{
-		Topic:   topic,
-		QoS:     byte(c.options.PubQoS),
-		Payload: payload,
-	}); err != nil {
+	evt, err := c.generateRequestEvent(resourceType, work, force)
+	if err != nil {
+		klog.Errorf("failed to generate event, %v", err)
 		return err
 	}
 
-	klog.Infof("Send message - topic: [%s] - payload:\n\t%s\n", topic, payload)
+	if evt != nil {
+		if result := c.pubClient.Send(cecontext.WithTopic(ctx, topic), *evt); cloudevents.IsUndelivered(result) {
+			klog.Errorf("failed to send: %v", result)
+			return fmt.Errorf("failed to send: %v", result)
+		} else {
+			klog.Infof("Sent event - topic: [%s] - event:\n\t%s\n", topic, evt)
+		}
+	}
+
 	return nil
 }
 
 func (c *MQTTClient) Subscribe(ctx context.Context, receiver watcher.Receiver) error {
-	if _, err := c.subClient.Subscribe(ctx, &paho.Subscribe{
-		Subscriptions: map[string]paho.SubscribeOptions{
-			c.options.SubTopic:            {QoS: byte(c.options.SubQoS)},
-			c.options.ResyncResponseTopic: {QoS: byte(c.options.SubQoS)},
-		},
-	}); err != nil {
-		// TODO consider retry and resync
-		return fmt.Errorf("failed to subscribe to %s, %v", c.options.SubTopic, err)
-	}
-
-	klog.Infof("Subscribing to %s, %s", c.options.SubTopic, c.options.ResyncResponseTopic)
-
-	for m := range c.msgChan {
-		klog.Infof("Receive message - topic: [%s] - payload:\n\t%s\n", m.Topic, m.Payload)
-		topicType, clusterName, resourceType := splitTopic(m.Topic)
-		if topicType == "resync" {
-			if err := c.resyncManifestworks(ctx, resourceType, clusterName, m); err != nil {
-				klog.Errorf("failed to resync payload %s, %v", string(m.Payload), err)
-			}
-			continue
+	go func() {
+		err := c.subClient.StartReceiver(ctx, c.receive)
+		if err != nil {
+			klog.Errorf("failed to start receiver: %v", err)
+		} else {
+			klog.Infof("receiver stopped\n")
 		}
+	}()
 
-		var evt *watch.Event
-		switch {
-		case resourceType == "manifests":
-			work, err := c.decoder.DecodeSpec(m.Payload)
+	klog.Infof("Subscribed to %s, %s", c.options.SubTopic, c.options.ResyncResponseTopic)
+
+	for evt := range c.eventChan {
+		klog.Infof("Received event - %s", evt)
+		evtType := evt.Context.GetType()
+		clusterName := evt.Context.GetSource()
+		switch evtType {
+		case "io.open-cluster-management.v1.manifestwork.specresync.requested":
+			c.resyncSpecs(ctx, clusterName, evt)
+		case "io.open-cluster-management.v1.manifestwork.statusresync.requested":
+			c.resyncStatus(ctx, evt)
+		case "io.open-cluster-management.v1.manifestwork.spec.created":
+			work, err := c.decoder.DecodeSpec(evt)
 			if err != nil {
-				klog.Warningf("failed to decode payload %s, %v", string(m.Payload), err)
-				continue
+				klog.Warningf("failed to decode event %v", err)
 			}
-			evt = c.generateSpecEvent(work)
-		case resourceType == "manifestsstatus":
-			work, err := c.decoder.DecodeStatus(m.Payload)
+			kubeEvent := c.generateSpecEvent(work)
+			if kubeEvent != nil {
+				receiver.Receive(*kubeEvent)
+			}
+		case "io.open-cluster-management.v1.manifestwork.status.updated":
+			work, err := c.decoder.DecodeStatus(evt)
 			if err != nil {
-				klog.Warningf("failed to decode payload %s, %v", string(m.Payload), err)
-				continue
+				klog.Warningf("failed to decode event %v", err)
 			}
-			evt = c.generateStatusEvent(work)
+			kubeEvent := c.generateStatusEvent(work)
+			if kubeEvent != nil {
+				receiver.Receive(*kubeEvent)
+			}
 		default:
-			klog.Warningf("unsupported topic type %s, topic=%s", resourceType, m.Topic)
-			return nil
-		}
-
-		if evt != nil {
-			receiver.Receive(*evt)
+			klog.Warningf("unsupported event type %s", evtType)
 		}
 	}
 
 	return nil
 }
 
-func (c *MQTTClient) generateSpecPayload(work *workv1.ManifestWork) ([]byte, error) {
+func (c *MQTTClient) receive(ctx context.Context, event cloudevents.Event) {
+	c.eventChan <- &event
+}
+
+func (c *MQTTClient) generateRequestEvent(resourceType string, work *workv1.ManifestWork, force bool) (*cloudevents.Event, error) {
+	switch {
+	case resourceType == "manifests":
+		return c.generateManifestsEvent(work, force)
+	case resourceType == "manifestsstatus":
+		return c.generateManifestsStatusEvent(work, force)
+	default:
+		return nil, fmt.Errorf("unsupported resource type %s", resourceType)
+	}
+}
+
+func (c *MQTTClient) generateManifestsEvent(work *workv1.ManifestWork, force bool) (*cloudevents.Event, error) {
 	lastObj, exists, err := c.store.Get(work)
 	if err != nil {
 		klog.Warningf("failed to get the work from store %v", err)
@@ -241,17 +220,43 @@ func (c *MQTTClient) generateSpecPayload(work *workv1.ManifestWork) ([]byte, err
 
 		if work.DeletionTimestamp.IsZero() &&
 			equality.Semantic.DeepEqual(lastWork.Spec, work.Spec) {
-			klog.Infof("manifestwork spec is not changed, no need to publish spec")
+			if !force {
+				klog.Infof("manifestwork spec is not changed, no need to publish spec event")
+				return nil, nil
+			}
+		}
+	}
+
+	return c.encoder.EncodeSpec(work)
+}
+
+func (c *MQTTClient) generateManifestsStatusEvent(work *workv1.ManifestWork, force bool) (*cloudevents.Event, error) {
+	lastObj, exists, err := c.store.Get(work)
+	if err != nil {
+		klog.Warningf("failed to get the work from store %v", err)
+		return nil, nil
+	}
+
+	if !exists {
+		// do nothing
+		klog.Infof("manifestwork %s/%s is not found, do nothing", work.Namespace, work.Name)
+		return nil, nil
+	}
+
+	lastWork, ok := lastObj.(*workv1.ManifestWork)
+	if !ok {
+		klog.Warningf("failed to convert store object, %v", lastObj)
+		return nil, nil
+	}
+
+	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
+		if !force {
+			klog.Infof("manifestwork %s/%s status is not changed, need not to publish status event", work.Namespace, work.Name)
 			return nil, nil
 		}
 	}
 
-	payload, err := c.encoder.EncodeSpec(work)
-	if err != nil {
-		return nil, err
-	}
-
-	return payload, nil
+	return c.encoder.EncodeStatus(work)
 }
 
 func (c *MQTTClient) generateSpecEvent(work *workv1.ManifestWork) *watch.Event {
@@ -300,38 +305,6 @@ func (c *MQTTClient) generateSpecEvent(work *workv1.ManifestWork) *watch.Event {
 	}
 }
 
-func (c *MQTTClient) generateStatusPayload(work *workv1.ManifestWork) ([]byte, error) {
-	lastObj, exists, err := c.store.Get(work)
-	if err != nil {
-		klog.Warningf("failed to get the work from store %v", err)
-		return nil, nil
-	}
-
-	if !exists {
-		// do nothing
-		klog.Infof("manifestwork %s/%s is not found, do nothing", work.Namespace, work.Name)
-		return nil, nil
-	}
-
-	lastWork, ok := lastObj.(*workv1.ManifestWork)
-	if !ok {
-		klog.Warningf("failed to convert store object, %v", lastObj)
-		return nil, nil
-	}
-
-	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
-		klog.Infof("manifestwork %s/%s status is not changed, need not to publish status", work.Namespace, work.Name)
-		return nil, nil
-	}
-
-	data, err := c.encoder.EncodeStatus(work)
-	if err != nil {
-		return nil, err
-	}
-
-	return data, nil
-}
-
 func (c *MQTTClient) generateStatusEvent(work *workv1.ManifestWork) *watch.Event {
 	lastWork := c.getCachedWork(work.UID)
 	if lastWork == nil {
@@ -368,11 +341,11 @@ func (c *MQTTClient) generateStatusEvent(work *workv1.ManifestWork) *watch.Event
 	}
 }
 
-func (c *MQTTClient) getConnect(ctx context.Context, clientID string, router paho.Router) (*paho.Client, error) {
-	var err error
+func (c *MQTTClient) getConnect(ctx context.Context, clientID string, qos int) (cloudevents.Client, error) {
 	var conn net.Conn
 
 	for i := 0; i <= c.options.ConnEstablishingRetry; i++ {
+		var err error
 		conn, err = net.Dial("tcp", c.options.BrokerHost)
 		if err != nil {
 			if i >= c.options.ConnEstablishingRetry {
@@ -386,15 +359,6 @@ func (c *MQTTClient) getConnect(ctx context.Context, clientID string, router pah
 
 		break
 	}
-
-	client := paho.NewClient(paho.ClientConfig{Conn: conn})
-
-	if router != nil {
-		client.Router = router
-	}
-
-	client.SetDebugLogger(&DebugLogger{})
-	client.SetErrorLogger(&ErrorLogger{})
 
 	cp := &paho.Connect{
 		KeepAlive:  c.options.KeepAlive,
@@ -411,103 +375,97 @@ func (c *MQTTClient) getConnect(ctx context.Context, clientID string, router pah
 		cp.PasswordFlag = true
 	}
 
-	ca, err := client.Connect(ctx, cp)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to MQTT broker %s, %v", c.options.BrokerHost, err)
-	}
-	if ca.ReasonCode != 0 {
-		return nil, fmt.Errorf("failed to connect to MQTT broker %s, %d - %s",
-			c.options.BrokerHost, ca.ReasonCode, ca.Properties.ReasonString)
+	cc := &paho.ClientConfig{
+		Conn: conn,
 	}
 
-	klog.Infof("MQTT client %s is connected to %s\n", clientID, c.options.BrokerHost)
-	return client, nil
+	p, err := cemqtt.New(ctx, cc, cp, "", []string{c.options.SubTopic, c.options.ResyncResponseTopic}, byte(qos), false)
+	if err != nil {
+		klog.Errorf("failed to create protocol: %v", err)
+		return nil, fmt.Errorf("failed to create protocol: %v", err)
+	}
+	// defer p.Close(ctx)
+
+	ceClient, err := cloudevents.NewClient(p)
+	if err != nil {
+		log.Fatalf("failed to create client, %v", err)
+	}
+
+	klog.Infof("Created cloudevents client with client ID %s that is connected to %s", clientID, c.options.BrokerHost)
+
+	return ceClient, nil
 }
 
-func (c *MQTTClient) generateResyncRequest(resourceType string) ([]byte, error) {
+func (c *MQTTClient) generateResyncRequestEvent(resourceType string) (*cloudevents.Event, error) {
+	evt := cloudevents.NewEvent()
+	evt.SetID(uuid.New().String())
+	evt.SetTime(time.Now())
+	evt.SetDataContentType("application/json")
+
 	switch {
 	case resourceType == "manifests":
-		resourceVersions := &payload.ManifestVersionList{
-			Versions: []payload.ManifestVersion{},
-		}
-
-		if c.store == nil {
-			return c.encoder.EncodeSpecResyncRequest(resourceVersions)
-		}
-
-		for _, obj := range c.store.List() {
-			work, ok := obj.(*workv1.ManifestWork)
-			if !ok {
-				continue
+		evt.SetType("io.open-cluster-management.v1.manifestwork.specresync.requested")
+		evt.SetSource(c.clusterName)
+		resourceVersions := &payload.ManifestVersionList{}
+		if c.store != nil {
+			objs := c.store.List()
+			resourceVersions.Versions = make([]payload.ManifestVersion, 0, len(objs))
+			for i, obj := range objs {
+				work, ok := obj.(*workv1.ManifestWork)
+				if !ok {
+					continue
+				}
+				resourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
+				if err != nil {
+					continue
+				}
+				resourceVersions.Versions[i] = payload.ManifestVersion{
+					ResourceID:      string(work.UID),
+					ResourceVersion: resourceVersion,
+				}
 			}
-
-			resourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
-			if err != nil {
-				continue
-			}
-
-			resourceVersions.Versions = append(resourceVersions.Versions, payload.ManifestVersion{
-				ResourceID:      string(work.UID),
-				ResourceVersion: resourceVersion,
-			})
 		}
-
-		return c.encoder.EncodeSpecResyncRequest(resourceVersions)
+		if err := evt.SetData(cloudevents.ApplicationJSON, resourceVersions); err != nil {
+			return nil, fmt.Errorf("failed to set data to cloud event: %v", err)
+		}
 	case resourceType == "manifestsstatus":
-		hashes := &payload.ManifestStatusHashList{
-			Hashes: []payload.ManifestStatusHash{},
-		}
-		if c.store == nil {
-			return c.encoder.EncodeStatusResyncRequest(hashes)
-		}
-		for _, obj := range c.store.List() {
-			work, ok := obj.(*workv1.ManifestWork)
-			if !ok {
-				continue
+		evt.SetType("io.open-cluster-management.v1.manifestwork.statusresync.requested")
+		evt.SetSource("manifestworkreplicaset-controller")
+		hashes := &payload.ManifestStatusHashList{}
+		if c.store != nil {
+			objs := c.store.List()
+			hashes.Hashes = make([]payload.ManifestStatusHash, 0, len(objs))
+			for i, obj := range objs {
+				work, ok := obj.(*workv1.ManifestWork)
+				if !ok {
+					continue
+				}
+				hash, err := workStatusHash(work)
+				if err != nil {
+					return nil, err
+				}
+				hashes.Hashes[i] = payload.ManifestStatusHash{
+					ResourceID: string(work.UID),
+					StatusHash: hash,
+				}
 			}
-
-			hash, err := workStatusHash(work)
-			if err != nil {
-				return nil, err
-			}
-
-			hashes.Hashes = append(hashes.Hashes, payload.ManifestStatusHash{
-				ResourceID: string(work.UID),
-				StatusHash: hash,
-			})
 		}
-
-		return c.encoder.EncodeStatusResyncRequest(hashes)
+		if err := evt.SetData(cloudevents.ApplicationJSON, hashes); err != nil {
+			return nil, fmt.Errorf("failed to set data to cloud event: %v", err)
+		}
 	default:
-		return nil, fmt.Errorf("unsupported resync type %s", resourceType)
+		return nil, fmt.Errorf("unsupported resync resource type %s", resourceType)
 	}
+
+	return &evt, nil
 }
 
-func (c *MQTTClient) resyncManifestworks(ctx context.Context, resyncType, clusterName string, m *paho.Publish) error {
-	//TODO need wait the cache is ready? how can we get a ready cache?
-	if c.store == nil {
-		return nil
-	}
-
-	switch {
-	case resyncType == "manifests":
-		c.resyncSpecs(ctx, clusterName, m.Payload)
-	case resyncType == "manifestsstatus":
-		c.resyncStatus(ctx, m.Payload)
-	default:
-		klog.Warningf("unsupported resync type %s", resyncType)
-		return nil
-	}
-
-	return nil
-}
-
-func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payload []byte) {
+func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, evt *cloudevents.Event) {
 	if len(clusterName) == 0 {
 		return
 	}
 
-	resourceVersions, err := c.decoder.DecodeSpecResyncRequest(payload)
+	resourceVersions, err := c.decoder.DecodeSpecResyncRequest(evt)
 	if err != nil {
 		klog.Warningf("failed to get resource versions, %v", err)
 		return
@@ -540,11 +498,7 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payloa
 				continue
 			}
 
-			if _, err := c.pubClient.Publish(ctx, &paho.Publish{
-				Topic:   topic,
-				QoS:     byte(c.options.PubQoS),
-				Payload: payload,
-			}); err != nil {
+			if err := c.publish(ctx, work, true); err != nil {
 				klog.Warningf("failed to publish spec, %v", err)
 				continue
 			}
@@ -554,8 +508,8 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payloa
 	}
 }
 
-func (c *MQTTClient) resyncStatus(ctx context.Context, payload []byte) {
-	statusHashes, err := c.decoder.DecodeStatusResyncRequest(payload)
+func (c *MQTTClient) resyncStatus(ctx context.Context, evt *cloudevents.Event) {
+	statusHashes, err := c.decoder.DecodeStatusResyncRequest(evt)
 	if err != nil {
 		klog.Warningf("failed to get resource status, %v", err)
 		return
@@ -593,11 +547,7 @@ func (c *MQTTClient) resyncStatus(ctx context.Context, payload []byte) {
 			continue
 		}
 
-		if _, err := c.pubClient.Publish(ctx, &paho.Publish{
-			Topic:   c.options.PubTopic,
-			QoS:     byte(c.options.PubQoS),
-			Payload: payload,
-		}); err != nil {
+		if err := c.publish(ctx, work, true); err != nil {
 			klog.Warningf("failed to publish status, %v", err)
 			continue
 		}

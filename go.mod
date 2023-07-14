@@ -3,6 +3,8 @@ module open-cluster-management.io/work
 go 1.20
 
 require (
+	github.com/cloudevents/sdk-go/protocol/mqtt_paho/v2 v2.0.0-20230713130808-fdcb2d226a0a
+	github.com/cloudevents/sdk-go/v2 v2.14.0
 	github.com/davecgh/go-spew v1.1.1
 	github.com/eclipse/paho.golang v0.11.0
 	github.com/evanphx/json-patch v4.12.0+incompatible
