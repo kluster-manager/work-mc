@@ -5,37 +5,38 @@ import (
 	workv1 "open-cluster-management.io/api/work/v1"
 )
 
-const (
-	ResourceConditionTypeApplied = "Applied"
+const ManifestDeleted = "Deleted"
 
-	ResourceConditionTypeAvailable = "Available"
-
-	ResourceConditionTypeDeleted = "Deleted"
-)
-
-type ManifestPayload struct {
-	ResourceName      string                        `json:"resourceName,omitempty"`
-	ResourceID        string                        `json:"resourceID,omitempty"`
-	ResourceVersion   int64                         `json:"resourceVersion,omitempty"`
+type Manifest struct {
+	ResourceID        string                        `json:"resourceID"`
+	ResourceVersion   int64                         `json:"resourceVersion"`
 	DeletionTimestamp *metav1.Time                  `json:"deletionTimestamp,omitempty"`
-	Manifests         []workv1.Manifest             `json:"manifests,omitempty"`
+	Manifests         []workv1.Manifest             `json:"manifests"`
 	DeleteOption      *workv1.DeleteOption          `json:"deleteOption,omitempty"`
 	ManifestConfigs   []workv1.ManifestConfigOption `json:"manifestConfigs,omitempty"`
 }
 
 type ManifestStatus struct {
-	ClusterName        string                     `json:"clusterName,omitempty"`
-	ResourceName       string                     `json:"resourceName,omitempty"`
-	ResourceID         string                     `json:"resourceID,omitempty"`
-	ResourceStatusHash string                     `json:"resourceStatusHash,omitempty"`
-	ResourceVersion    int64                      `json:"resourceVersion,omitempty"`
-	ResourceCondition  ResourceCondition          `json:"resourceCondition,omitempty"`
-	ResourceStatus     []workv1.ManifestCondition `json:"resourceStatus,omitempty"`
+	ResourceID      string                     `json:"resourceID"`
+	ResourceVersion int64                      `json:"resourceVersion"`
+	Conditions      []metav1.Condition         `json:"conditions,omitempty"`
+	ResourceStatus  []workv1.ManifestCondition `json:"resourceStatus,omitempty"`
 }
 
-type ResourceCondition struct {
-	Type    string `json:"type,omitempty"`
-	Status  string `json:"status,omitempty"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
+type ManifestVersion struct {
+	ResourceID      string `json:"resourceID"`
+	ResourceVersion int64  `json:"resourceVersion"`
+}
+
+type ManifestStatusHash struct {
+	ResourceID string `json:"resourceID"`
+	StatusHash string `json:"statusHash"`
+}
+
+type ManifestVersionList struct {
+	Versions []ManifestVersion `json:"resourceVersions"`
+}
+
+type ManifestStatusHashList struct {
+	Hashes []ManifestStatusHash `json:"statusHashes"`
 }

@@ -2,6 +2,7 @@ package mqtt
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
@@ -112,17 +114,16 @@ func (c *MQTTClient) Connect(ctx context.Context) error {
 
 func (c *MQTTClient) Resync(ctx context.Context) error {
 	_, _, resourceType := splitTopic(c.options.ResyncRequestTopic)
-	data := c.generateResyncRequest(resourceType)
-	if data == nil {
-		return nil
+	data, err := c.generateResyncRequest(resourceType)
+	if err != nil {
+		return err
 	}
 
-	_, err := c.pubClient.Publish(ctx, &paho.Publish{
+	if _, err := c.pubClient.Publish(ctx, &paho.Publish{
 		Topic:   c.options.ResyncRequestTopic,
 		QoS:     byte(c.options.PubQoS),
 		Payload: data,
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
 
@@ -173,19 +174,14 @@ func (c *MQTTClient) Publish(ctx context.Context, work *workv1.ManifestWork) err
 }
 
 func (c *MQTTClient) Subscribe(ctx context.Context, receiver watcher.Receiver) error {
-	sa, err := c.subClient.Subscribe(ctx, &paho.Subscribe{
+	if _, err := c.subClient.Subscribe(ctx, &paho.Subscribe{
 		Subscriptions: map[string]paho.SubscribeOptions{
 			c.options.SubTopic:            {QoS: byte(c.options.SubQoS)},
 			c.options.ResyncResponseTopic: {QoS: byte(c.options.SubQoS)},
 		},
-	})
-	if err != nil {
+	}); err != nil {
 		// TODO consider retry and resync
 		return fmt.Errorf("failed to subscribe to %s, %v", c.options.SubTopic, err)
-	}
-
-	if sa.Reasons[0] != byte(c.options.SubQoS) {
-		return fmt.Errorf("failed to subscribe to %s, reason=%d", c.options.SubTopic, sa.Reasons[0])
 	}
 
 	klog.Infof("Subscribing to %s, %s", c.options.SubTopic, c.options.ResyncResponseTopic)
@@ -281,6 +277,7 @@ func (c *MQTTClient) generateSpecEvent(work *workv1.ManifestWork) *watch.Event {
 	}
 
 	if !work.DeletionTimestamp.IsZero() {
+		klog.Infof("manifestwork %s/%s is deleting", work.Namespace, work.Name)
 		work.Generation = lastWork.Generation + 1
 		work.Spec = lastWork.Spec
 	}
@@ -290,7 +287,6 @@ func (c *MQTTClient) generateSpecEvent(work *workv1.ManifestWork) *watch.Event {
 		return nil
 	}
 
-	// TODO need a uniform function to do this
 	// set required fields back
 	work.CreationTimestamp = lastWork.CreationTimestamp
 	work.Labels = lastWork.Labels
@@ -323,11 +319,7 @@ func (c *MQTTClient) generateStatusPayload(work *workv1.ManifestWork) ([]byte, e
 		return nil, nil
 	}
 
-	lastHash := lastWork.Annotations["statushash"]
-	currentHash := work.Annotations["statushash"]
-
-	// TODO do we need the aggregated status??
-	if currentHash == lastHash {
+	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
 		klog.Infof("manifestwork %s/%s status is not changed, need not to publish status", work.Namespace, work.Name)
 		return nil, nil
 	}
@@ -341,28 +333,20 @@ func (c *MQTTClient) generateStatusPayload(work *workv1.ManifestWork) ([]byte, e
 }
 
 func (c *MQTTClient) generateStatusEvent(work *workv1.ManifestWork) *watch.Event {
-	lastObj, exists, err := c.store.Get(work)
-	if err != nil {
-		klog.Warningf("failed to get the work from store %v", err)
+	lastWork := c.getCachedWork(work.UID)
+	if lastWork == nil {
+		klog.Infof("the work %s is not found", work.UID)
 		return nil
 	}
 
-	if !exists {
-		klog.Infof("manifestwork %s/%s is not found, do nothing", work.Namespace, work.Name)
-		return nil
-	}
-
-	lastWork, ok := lastObj.(*workv1.ManifestWork)
-	if !ok {
-		klog.Infof("failed to convert store object, %v", lastObj)
-		return nil
-	}
-
+	work.Name = lastWork.Name
+	work.Namespace = lastWork.Namespace
 	work.Labels = lastWork.Labels
+	work.Annotations = lastWork.Annotations
 	work.DeletionTimestamp = lastWork.DeletionTimestamp
 	work.Spec = lastWork.Spec
 
-	if meta.IsStatusConditionTrue(work.Status.Conditions, payload.ResourceConditionTypeDeleted) {
+	if meta.IsStatusConditionTrue(work.Status.Conditions, payload.ManifestDeleted) {
 		work.Finalizers = []string{}
 		klog.Infof("Deleting manifestwork %s/%s", work.Namespace, work.Name)
 		return &watch.Event{
@@ -371,30 +355,9 @@ func (c *MQTTClient) generateStatusEvent(work *workv1.ManifestWork) *watch.Event
 		}
 	}
 
-	lastStatusHash := lastWork.Annotations["statushash"]
-	currentStatusHash := work.Annotations["statushash"]
-
 	// no status change
-	if lastStatusHash == currentStatusHash {
+	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
 		return nil
-	}
-
-	// restore annotations
-	for k, v := range lastWork.Annotations {
-		_, ok := work.Annotations[k]
-		if !ok {
-			work.Annotations[k] = v
-		}
-	}
-
-	//TODO can we update status here directly??
-	if len(work.Status.Conditions) > 0 {
-		// restore old conditions
-		for _, oldCondition := range lastWork.Status.Conditions {
-			if !meta.IsStatusConditionPresentAndEqual(work.Status.Conditions, oldCondition.Type, oldCondition.Status) {
-				meta.SetStatusCondition(&work.Status.Conditions, oldCondition)
-			}
-		}
 	}
 
 	// the work is handled by agent, we make sure the fainlizer here
@@ -461,45 +424,63 @@ func (c *MQTTClient) getConnect(ctx context.Context, clientID string, router pah
 	return client, nil
 }
 
-func (c *MQTTClient) generateResyncRequest(resourceType string) []byte {
-	if c.store == nil {
-		return []byte("{}")
-	}
-
+func (c *MQTTClient) generateResyncRequest(resourceType string) ([]byte, error) {
 	switch {
 	case resourceType == "manifests":
-		resourceVersions := map[string]string{}
+		resourceVersions := &payload.ManifestVersionList{
+			Versions: []payload.ManifestVersion{},
+		}
 
-		objs := c.store.List()
-		for _, obj := range objs {
+		if c.store == nil {
+			return c.encoder.EncodeSpecResyncRequest(resourceVersions)
+		}
+
+		for _, obj := range c.store.List() {
 			work, ok := obj.(*workv1.ManifestWork)
 			if !ok {
 				continue
 			}
 
-			resourceVersions[string(work.UID)] = work.ResourceVersion
+			resourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
+			if err != nil {
+				continue
+			}
+
+			resourceVersions.Versions = append(resourceVersions.Versions, payload.ManifestVersion{
+				ResourceID:      string(work.UID),
+				ResourceVersion: resourceVersion,
+			})
 		}
 
-		data, _ := json.Marshal(resourceVersions)
-		return data
+		return c.encoder.EncodeSpecResyncRequest(resourceVersions)
 	case resourceType == "manifestsstatus":
-		statusHashes := map[string]string{}
-		objs := c.store.List()
-		for _, obj := range objs {
+		hashes := &payload.ManifestStatusHashList{
+			Hashes: []payload.ManifestStatusHash{},
+		}
+		if c.store == nil {
+			return c.encoder.EncodeStatusResyncRequest(hashes)
+		}
+		for _, obj := range c.store.List() {
 			work, ok := obj.(*workv1.ManifestWork)
 			if !ok {
 				continue
 			}
 
-			statusHashes[string(work.UID)] = work.Annotations["statushash"]
+			hash, err := workStatusHash(work)
+			if err != nil {
+				return nil, err
+			}
+
+			hashes.Hashes = append(hashes.Hashes, payload.ManifestStatusHash{
+				ResourceID: string(work.UID),
+				StatusHash: hash,
+			})
 		}
 
-		data, _ := json.Marshal(statusHashes)
-		return data
+		return c.encoder.EncodeStatusResyncRequest(hashes)
 	default:
-		klog.Warningf("unsupported resync type %s", resourceType)
+		return nil, fmt.Errorf("unsupported resync type %s", resourceType)
 	}
-	return nil
 }
 
 func (c *MQTTClient) resyncManifestworks(ctx context.Context, resyncType, clusterName string, m *paho.Publish) error {
@@ -526,8 +507,8 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payloa
 		return
 	}
 
-	resourceVersions := map[string]string{}
-	if err := json.Unmarshal(payload, &resourceVersions); err != nil {
+	resourceVersions, err := c.decoder.DecodeSpecResyncRequest(payload)
+	if err != nil {
 		klog.Warningf("failed to get resource versions, %v", err)
 		return
 	}
@@ -544,17 +525,8 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payloa
 			continue
 		}
 
-		resourceVersion, ok := resourceVersions[string(work.UID)]
-		if !ok {
-			// a manifestwork that does not exist in the spoke
-			resourceVersion = "0"
-		}
-
-		lastResourceVersion, err := strconv.ParseInt(resourceVersion, 10, 64)
-		if err != nil {
-			continue
-		}
-
+		// if a manifestwork does not exist in the spoke, using 0 as the last resource version
+		lastResourceVersion := findWorkResourceVersion(string(work.UID), resourceVersions.Versions)
 		currentResourceVersion, err := strconv.ParseInt(work.ResourceVersion, 10, 64)
 		if err != nil {
 			continue
@@ -583,9 +555,9 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, payloa
 }
 
 func (c *MQTTClient) resyncStatus(ctx context.Context, payload []byte) {
-	statusHashes := map[string]string{}
-	if err := json.Unmarshal(payload, &statusHashes); err != nil {
-		klog.Warningf("failed to get resource versions, %v", err)
+	statusHashes, err := c.decoder.DecodeStatusResyncRequest(payload)
+	if err != nil {
+		klog.Warningf("failed to get resource status, %v", err)
 		return
 	}
 
@@ -596,16 +568,16 @@ func (c *MQTTClient) resyncStatus(ctx context.Context, payload []byte) {
 			continue
 		}
 
-		lastHash, ok := statusHashes[string(work.UID)]
+		lastHash, ok := findWorkLastStatusHash(string(work.UID), statusHashes.Hashes)
 		if !ok {
-			// TODO consider how to delete the manifestwork
-			// the work is not in this cluster, do nothing
+			// the work is not on the hub, but exists on the spoke, ignore this work,
+			// wait for the hub clean up
+			klog.Infof("the work %s is not found from the hub", work.Name)
 			continue
 		}
 
-		currentHash, ok := work.Annotations["statushash"]
-		if !ok {
-			// current work does not have staus yet, do nothing
+		currentHash, err := workStatusHash(work)
+		if err != nil {
 			continue
 		}
 
@@ -634,6 +606,26 @@ func (c *MQTTClient) resyncStatus(ctx context.Context, payload []byte) {
 	}
 }
 
+func (c *MQTTClient) getCachedWork(id types.UID) *workv1.ManifestWork {
+	if c.store == nil {
+		return nil
+	}
+
+	for _, obj := range c.store.List() {
+		work, ok := obj.(*workv1.ManifestWork)
+		if !ok {
+			klog.Infof("failed to convert store object, %v", obj)
+			return nil
+		}
+
+		if work.UID == id {
+			return work
+		}
+	}
+
+	return nil
+}
+
 func splitTopic(topic string) (topicType, clusterName, resourceType string) {
 	topics := strings.Split(topic, "/")
 	if len(topics) != 3 {
@@ -641,4 +633,32 @@ func splitTopic(topic string) (topicType, clusterName, resourceType string) {
 	}
 
 	return topics[0], topics[1], topics[2]
+}
+
+func workStatusHash(work *workv1.ManifestWork) (string, error) {
+	statusBytes, err := json.Marshal(work.Status)
+	if err != nil {
+		return "", fmt.Errorf("failed to marshal work status, %v", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(statusBytes)), nil
+}
+
+func findWorkLastStatusHash(id string, hashes []payload.ManifestStatusHash) (string, bool) {
+	for _, hash := range hashes {
+		if id == hash.ResourceID {
+			return hash.StatusHash, true
+		}
+	}
+
+	return "", false
+}
+
+func findWorkResourceVersion(id string, versions []payload.ManifestVersion) int64 {
+	for _, version := range versions {
+		if id == version.ResourceID {
+			return version.ResourceVersion
+		}
+	}
+
+	return 0
 }
