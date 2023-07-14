@@ -257,8 +257,8 @@ func main() {
 
 	// make sure generated deployment name is not changed for the ManifestWorkReplicaSet
 	mwrsNameHash := fmt.Sprintf("%x", md5.Sum([]byte(name)))
-	deploy := newDeployment("busybox-"+mwrsNameHash, int32(*replicas))
-	work, err := newManifestWork("cluster1", "work-"+mwrsNameHash, restMapper, deploy)
+	deploy := newDeployment("busybox-"+mwrsNameHash[:5], int32(*replicas))
+	work, err := newManifestWork("cluster1", "work-"+mwrsNameHash[:5], restMapper, deploy)
 	if err != nil {
 		log.Fatal(err)
 	}

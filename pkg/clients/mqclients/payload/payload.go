@@ -8,19 +8,14 @@ import (
 const ManifestDeleted = "Deleted"
 
 type Manifest struct {
-	ResourceID        string                        `json:"resourceID"`
-	ResourceVersion   int64                         `json:"resourceVersion"`
-	DeletionTimestamp *metav1.Time                  `json:"deletionTimestamp,omitempty"`
-	Manifests         []workv1.Manifest             `json:"manifests"`
-	DeleteOption      *workv1.DeleteOption          `json:"deleteOption,omitempty"`
-	ManifestConfigs   []workv1.ManifestConfigOption `json:"manifestConfigs,omitempty"`
+	Manifests       []workv1.Manifest             `json:"manifests"`
+	DeleteOption    *workv1.DeleteOption          `json:"deleteOption,omitempty"`
+	ManifestConfigs []workv1.ManifestConfigOption `json:"manifestConfigs,omitempty"`
 }
 
 type ManifestStatus struct {
-	ResourceID      string                     `json:"resourceID"`
-	ResourceVersion int64                      `json:"resourceVersion"`
-	Conditions      []metav1.Condition         `json:"conditions,omitempty"`
-	ResourceStatus  []workv1.ManifestCondition `json:"resourceStatus,omitempty"`
+	Conditions     []metav1.Condition         `json:"conditions,omitempty"`
+	ResourceStatus []workv1.ManifestCondition `json:"resourceStatus,omitempty"`
 }
 
 type ManifestVersion struct {
