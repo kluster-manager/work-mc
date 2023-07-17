@@ -12,6 +12,8 @@ export IMAGE_NAME=quay.io/skeeey/work:mqtt
 2. (Optional)Check work-hub-manager deployment and logs
 
 ```shell
+# kubectl --context=kind-hub -n open-cluster-management-hub delete pod -l app=work-hub-controller
+kubectl --context=kind-hub -n open-cluster-management-hub get pod -l app=work-hub-controller -o yaml | grep image
 kubectl --context=kind-hub -n open-cluster-management-hub get deploy work-hub-controller
 kubectl --context=kind-hub -n open-cluster-management-hub logs -f deploy/work-hub-controller
 ```
@@ -19,6 +21,8 @@ kubectl --context=kind-hub -n open-cluster-management-hub logs -f deploy/work-hu
 3. (Optional)Check work-agent deployment and logs:
 
 ```shell
+# kubectl --context=kind-cluster1 -n open-cluster-management-agent delete pod -l app=work-agent
+kubectl --context=kind-cluster1 -n open-cluster-management-agent get pod -l app=work-agent -o yaml | grep image
 kubectl --context=kind-cluster1 -n open-cluster-management-agent get deploy work-agent
 kubectl --context=kind-cluster1 -n open-cluster-management-agent logs -f deploy/work-agent
 ```
@@ -78,4 +82,53 @@ go run ./demo/resource/main.go -mwrsname=mwrset1 -delete=true
 ```shell
 $ kubectl --context kind-cluster1 get deploy
 No resources found in default namespace.
+```
+
+## Resync Manifestwork Spec
+
+Simulate the scenario that work-agent is down for some time:
+
+```shell
+kubectl --context=kind-cluster1 -n open-cluster-management-agent scale deploy work-agent --replicas 0
+kubectl --context=kind-cluster1 -n open-cluster-management-agent get pod -l app=work-agent
+```
+
+Create new Manifestwork:
+
+```shell
+export KUBECONFIG=~/.kube/config
+kubectl config use-context kind-hub
+go run ./demo/resource/main.go
+go run ./demo/resource/main.go
+```
+
+Then start the work-agent again:
+
+```shell
+kubectl --context=kind-cluster1 -n open-cluster-management-agent scale deploy work-agent --replicas 1
+kubectl --context=kind-cluster1 -n open-cluster-management-agent get pod -l app=work-agent
+kubectl --context=kind-cluster1 -n open-cluster-management-agent logs -f deploy/work-agent
+```
+
+## Resync Manifestwork Status
+
+Simulate the scenario that work-hub-controller is down for some time:
+
+```shell
+kubectl --context=kind-hub -n open-cluster-management-hub scale deploy work-hub-controller --replicas 0
+kubectl --context=kind-hub -n open-cluster-management-hub get pod -l app=work-hub-controller
+```
+
+Delete the pod in cluster1
+
+```shell
+kc --context kind-cluster1 -n default delete pod -l app=busybox
+```
+
+Then start the work-hub-controller again:
+
+```shell
+kubectl --context=kind-hub -n open-cluster-management-hub scale deploy work-hub-controller --replicas 1
+kubectl --context=kind-hub -n open-cluster-management-hub get pod -l app=work-hub-controller
+kubectl --context=kind-hub -n open-cluster-management-hub logs -f deploy/work-hub-controller
 ```

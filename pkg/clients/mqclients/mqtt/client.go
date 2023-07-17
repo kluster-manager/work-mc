@@ -491,19 +491,10 @@ func (c *MQTTClient) resyncSpecs(ctx context.Context, clusterName string, evt *c
 		}
 
 		if currentResourceVersion > lastResourceVersion {
-			topic := strings.Replace(c.options.PubTopic, "+", work.Namespace, -1)
-			payload, err := c.encoder.EncodeSpec(work)
-			if err != nil {
-				klog.Warningf("failed to encode spec, %v", err)
-				continue
-			}
-
 			if err := c.publish(ctx, work, true); err != nil {
 				klog.Warningf("failed to publish spec, %v", err)
 				continue
 			}
-
-			klog.Infof("Send resync message [%s] %s", topic, payload)
 		}
 	}
 }
@@ -522,28 +513,20 @@ func (c *MQTTClient) resyncStatus(ctx context.Context, evt *cloudevents.Event) {
 			continue
 		}
 
-		lastHash, ok := findWorkLastStatusHash(string(work.UID), statusHashes.Hashes)
-		if !ok {
-			// the work is not on the hub, but exists on the spoke, ignore this work,
-			// wait for the hub clean up
-			klog.Infof("the work %s is not found from the hub", work.Name)
-			continue
-		}
+		// there are two cases to publish status:
+		// case1: agent status hash is not found in the hub
+		// case2: agent status hash is found in the hub, but the status is changed
+		lastHash, _ := findWorkLastStatusHash(string(work.UID), statusHashes.Hashes)
 
 		currentHash, err := workStatusHash(work)
 		if err != nil {
+			klog.Errorf("failed to get status hash from work %s/%s, %v", work.Namespace, work.Name, err)
 			continue
 		}
 
 		if currentHash == lastHash {
 			// the status is not changed, do nothing
-			continue
-		}
-
-		// publish the status
-		payload, err := c.encoder.EncodeStatus(work)
-		if err != nil {
-			klog.Errorf("failed to encode status, %v", err)
+			klog.Infof("the status of work %s/%s is not changed, no need to publish status event", work.Namespace, work.Name)
 			continue
 		}
 
@@ -551,8 +534,6 @@ func (c *MQTTClient) resyncStatus(ctx context.Context, evt *cloudevents.Event) {
 			klog.Warningf("failed to publish status, %v", err)
 			continue
 		}
-
-		klog.Infof("Send resync message [%s] %s", c.options.PubTopic, payload)
 	}
 }
 
