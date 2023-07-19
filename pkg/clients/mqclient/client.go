@@ -22,10 +22,9 @@ const (
 	manifestsstatusResyncResponse = "io.open-cluster-management.v1.manifestsstatus.resync_response"
 )
 
-type MessageQueueTClient[T ManifestObject] struct {
-	subClient cloudevents.Client
-	pubClient cloudevents.Client
-	// eventChan        chan *cloudevents.Event
+type MessageQueueClient[T ManifestObject] struct {
+	subClient        cloudevents.Client
+	pubClient        cloudevents.Client
 	lister           Lister[T]
 	decoder          Decoder[T]
 	encoder          Encoder[T]
@@ -39,8 +38,8 @@ func NewMessageQueueClient[T ManifestObject](
 	decoder Decoder[T],
 	encoder Encoder[T],
 	statusHashGetter StatusHashGetter[T],
-) *MessageQueueTClient[T] {
-	return &MessageQueueTClient[T]{
+) *MessageQueueClient[T] {
+	return &MessageQueueClient[T]{
 		subClient:        subClient,
 		pubClient:        pubClinet,
 		lister:           lister,
@@ -51,7 +50,7 @@ func NewMessageQueueClient[T ManifestObject](
 	}
 }
 
-func (c *MessageQueueTClient[T]) Resync(ctx context.Context, source string) error {
+func (c *MessageQueueClient[T]) Resync(ctx context.Context, source string) error {
 	var eventType string
 	var data any
 	_, _, resourceType := SplitSource(source)
@@ -113,7 +112,7 @@ func (c *MessageQueueTClient[T]) Resync(ctx context.Context, source string) erro
 	return nil
 }
 
-func (c *MessageQueueTClient[T]) Publish(ctx context.Context, eventType, source string, obj T) error {
+func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType, source string, obj T) error {
 	var evt *cloudevents.Event
 	var err error
 
@@ -142,7 +141,7 @@ func (c *MessageQueueTClient[T]) Publish(ctx context.Context, eventType, source 
 	return nil
 }
 
-func (c *MessageQueueTClient[T]) Subscribe(ctx context.Context) error {
+func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 	if err := c.subClient.StartReceiver(ctx, func(ctx context.Context, evt cloudevents.Event) {
 		klog.Infof("Received event:\n%s", evt)
 		source := evt.Source()
@@ -179,12 +178,12 @@ func (c *MessageQueueTClient[T]) Subscribe(ctx context.Context) error {
 	return nil
 }
 
-func (c *MessageQueueTClient[T]) SubscriptionResultChan() <-chan Event[T] {
+func (c *MessageQueueClient[T]) SubscriptionResultChan() <-chan Event[T] {
 	return c.result
 }
 
 // hub -> spoke
-func (c *MessageQueueTClient[T]) resyncManifests(ctx context.Context, clusterName string, evt *cloudevents.Event) error {
+func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName string, evt *cloudevents.Event) error {
 	resourceVersions, err := DecodeSpecResyncRequest(evt)
 	if err != nil {
 		return err
@@ -199,7 +198,6 @@ func (c *MessageQueueTClient[T]) resyncManifests(ctx context.Context, clusterNam
 		}
 
 		if currentResourceVersion > lastResourceVersion {
-			// TODO different event system may have different soruce
 			soruce := strings.Replace(ManifestsSource, "+", obj.GetNamespace(), -1)
 			if err := c.Publish(ctx, manifestsResyncResponse, soruce, obj); err != nil {
 				return err
@@ -211,7 +209,7 @@ func (c *MessageQueueTClient[T]) resyncManifests(ctx context.Context, clusterNam
 }
 
 // spoke -> hub
-func (c *MessageQueueTClient[T]) resyncManifestsStatus(ctx context.Context, evt *cloudevents.Event) error {
+func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *cloudevents.Event) error {
 	statusHashes, err := DecodeStatusResyncRequest(evt)
 	if err != nil {
 		return err
@@ -236,7 +234,6 @@ func (c *MessageQueueTClient[T]) resyncManifestsStatus(ctx context.Context, evt 
 			continue
 		}
 
-		// TODO different event system may have different soruce
 		soruce := strings.Replace(ManifestsStatusSource, "+", obj.GetNamespace(), -1)
 		if err := c.Publish(ctx, manifestsstatusResyncResponse, soruce, obj); err != nil {
 			return err
