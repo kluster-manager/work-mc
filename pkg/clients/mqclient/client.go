@@ -190,7 +190,6 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 		return err
 	}
 
-	// TODO handle the manifests do not exist in the hub, but exist in the spoke
 	objs := c.lister.List()
 	for _, obj := range objs {
 		lastResourceVersion := FindResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
@@ -207,6 +206,7 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 		}
 	}
 
+	// the manifests do not exist in the hub, but exist in the spoke, delete them
 	for _, rv := range resourceVersions.Versions {
 		obj, exists := c.getObj(rv.ResourceID, objs)
 		if exists {
