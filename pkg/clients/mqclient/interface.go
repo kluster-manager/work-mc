@@ -4,6 +4,8 @@ import (
 	"context"
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -15,9 +17,11 @@ const (
 )
 
 type ManifestObject interface {
-	GetNamespace() string
 	GetUID() types.UID
 	GetResourceVersion() string
+	GetNamespace() string
+	GetDeletionTimestamp() *metav1.Time
+	SetDeletionTimestamp(timestamp *metav1.Time)
 }
 
 type Event[T ManifestObject] struct {

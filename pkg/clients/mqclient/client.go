@@ -10,6 +10,7 @@ import (
 	cecontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/google/uuid"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/klog/v2"
 
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
@@ -182,7 +183,7 @@ func (c *MessageQueueClient[T]) SubscriptionResultChan() <-chan Event[T] {
 	return c.result
 }
 
-// hub -> spoke
+// hub responses spoke resync request
 func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName string, evt *cloudevents.Event) error {
 	resourceVersions, err := DecodeSpecResyncRequest(evt)
 	if err != nil {
@@ -190,7 +191,8 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 	}
 
 	// TODO handle the manifests do not exist in the hub, but exist in the spoke
-	for _, obj := range c.lister.List() {
+	objs := c.lister.List()
+	for _, obj := range objs {
 		lastResourceVersion := FindResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
 		currentResourceVersion, err := ParseResourceVersion(obj.GetResourceVersion())
 		if err != nil {
@@ -205,10 +207,23 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 		}
 	}
 
+	for _, rv := range resourceVersions.Versions {
+		obj, exists := c.getObj(rv.ResourceID, objs)
+		if exists {
+			continue
+		}
+
+		obj.SetDeletionTimestamp(&metav1.Time{})
+		soruce := strings.Replace(ManifestsSource, "+", obj.GetNamespace(), -1)
+		if err := c.Publish(ctx, manifestsResyncResponse, soruce, obj); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
-// spoke -> hub
+// spoke responses hub resync request
 func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *cloudevents.Event) error {
 	statusHashes, err := DecodeStatusResyncRequest(evt)
 	if err != nil {
@@ -241,4 +256,14 @@ func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *
 	}
 
 	return nil
+}
+
+func (c *MessageQueueClient[T]) getObj(resourceID string, objs []T) (obj T, exists bool) {
+	for _, obj := range objs {
+		if string(obj.GetUID()) == resourceID {
+			return obj, true
+		}
+	}
+
+	return obj, false
 }

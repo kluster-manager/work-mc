@@ -48,25 +48,25 @@ func (r *ManifestWorkReceiver) Start() {
 func (r *ManifestWorkReceiver) receiveManifest(work *workv1.ManifestWork) {
 	lastWork, exists, err := r.lister.GetByKey(work.Namespace, work.Name)
 	if err != nil {
-		klog.Warningf("failed to get the work from store %v, ignore", err)
+		klog.Warningf("failed to get the work from cache %v, ignore", err)
 		return
 	}
 
 	if !exists {
-		klog.Infof("manifestwork %s/%s doesn't exist, adding create event", work.Namespace, work.Name)
 		work.CreationTimestamp = metav1.Now()
 		r.watcher.Receive(watch.Event{Type: watch.Added, Object: work})
 		return
 	}
 
 	if !work.DeletionTimestamp.IsZero() {
-		klog.Infof("manifestwork %s/%s is deleting", work.Namespace, work.Name)
+		klog.Infof("The work %s is deleting", work.UID)
 		work.Generation = lastWork.Generation + 1
 		work.Spec = lastWork.Spec
 	}
 
-	if work.Generation == lastWork.Generation {
-		klog.Infof("manifestwork %s/%s is not changed, no need update event", work.Namespace, work.Name)
+	if work.Generation <= lastWork.Generation {
+		klog.Infof("The work %s generation %d is less than or equal to cached generation %d, ignore",
+			work.UID, work.Generation, lastWork.Generation)
 		return
 	}
 
@@ -83,7 +83,13 @@ func (r *ManifestWorkReceiver) receiveManifest(work *workv1.ManifestWork) {
 func (r *ManifestWorkReceiver) receiveManifestStatus(work *workv1.ManifestWork) {
 	lastWork := r.lister.GetWork(work.UID)
 	if lastWork == nil {
-		klog.Infof("The work %s is not found from store, ignore", work.UID)
+		klog.Infof("The work %s is not found from cache, ignore", work.UID)
+		return
+	}
+
+	if work.Generation < lastWork.Generation {
+		klog.Infof("The work %s generation %d is less than cached generation %d, ignore",
+			work.UID, work.Generation, lastWork.Generation)
 		return
 	}
 
