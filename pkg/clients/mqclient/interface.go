@@ -1,0 +1,51 @@
+package mqclient
+
+import (
+	"context"
+
+	cloudevents "github.com/cloudevents/sdk-go/v2"
+	"k8s.io/apimachinery/pkg/types"
+)
+
+const (
+	ManifestsSource             = "clusters/+/manifests"
+	ManifestsStatusSource       = "clusters/+/manifestsstatus"
+	ResyncManifestsSource       = "resync/+/manifests"
+	ResyncManifestsStatusSource = "resync/+/manifestsstatus"
+)
+
+type ManifestObject interface {
+	GetNamespace() string
+	GetUID() types.UID
+	GetResourceVersion() string
+}
+
+type Event[T ManifestObject] struct {
+	Type   string
+	Object T
+}
+
+type Lister[T ManifestObject] interface {
+	List() []T
+}
+
+type Encoder[T ManifestObject] interface {
+	EncodeManifest(eventType, source string, obj T) (*cloudevents.Event, error)
+	EncodeManifestStatus(eventType, source string, obj T) (*cloudevents.Event, error)
+}
+
+type Decoder[T ManifestObject] interface {
+	DecodeManifest(*cloudevents.Event) (T, error)
+	DecodeManifestStatus(*cloudevents.Event) (T, error)
+}
+
+type StatusHashGetter[T ManifestObject] interface {
+	Get(T) (string, error)
+}
+
+type MessageQueueInterface[T ManifestObject] interface {
+	Resync(ctx context.Context, source string) error
+	Publish(ctx context.Context, eventType, source string, obj T) error
+	Subscribe(ctx context.Context) error
+	SubscriptionResultChan() <-chan Event[T]
+}

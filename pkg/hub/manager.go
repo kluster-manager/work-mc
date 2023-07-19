@@ -10,10 +10,9 @@ import (
 	"github.com/spf13/cobra"
 	clusterclientset "open-cluster-management.io/api/client/cluster/clientset/versioned"
 	clusterinformers "open-cluster-management.io/api/client/cluster/informers/externalversions"
-	workclientset "open-cluster-management.io/api/client/work/clientset/versioned"
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
-	"open-cluster-management.io/work/pkg/clients"
-	"open-cluster-management.io/work/pkg/clients/mqclients/mqtt"
+	"open-cluster-management.io/work/pkg/clients/workclient"
+	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
 	"open-cluster-management.io/work/pkg/hub/controllers/manifestworkreplicasetcontroller"
 )
 
@@ -37,20 +36,15 @@ func (o *WorkHubManagerOptions) AddFlags(cmd *cobra.Command) {
 
 // RunWorkHubManager starts the controllers on hub.
 func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
-	hubWorkClientBuilder := clients.NewHubWorkClientBuilder().
-		WithHubKubeconfig(controllerContext.KubeConfig).
-		WithMQTTOptions(o.mqttOptions)
-	hubWorkClientHolder, err := hubWorkClientBuilder.NewHubWorkClient(ctx)
+	hubWorkClientHolder, err := workclient.NewWorkClientBuilder().
+		WithHubKubeConfig(controllerContext.KubeConfig).
+		WithMQTTOptions(o.mqttOptions).
+		NewWorkClientHolder(ctx)
 	if err != nil {
 		return err
 	}
 
-	hubWorkClientSet := hubWorkClientHolder.GetClientSet()
-
-	hubWorkReplicaSetClient, err := workclientset.NewForConfig(controllerContext.KubeConfig)
-	if err != nil {
-		return err
-	}
+	hubWorkClientSet := hubWorkClientHolder.GetWorkClientSet()
 
 	hubClusterClient, err := clusterclientset.NewForConfig(controllerContext.KubeConfig)
 	if err != nil {
@@ -58,7 +52,7 @@ func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controlle
 	}
 
 	clusterInformerFactory := clusterinformers.NewSharedInformerFactory(hubClusterClient, 30*time.Minute)
-	workInformerFactory := workinformers.NewSharedInformerFactory(hubWorkReplicaSetClient, 30*time.Minute)
+	workInformerFactory := workinformers.NewSharedInformerFactory(hubWorkClientSet, 30*time.Minute)
 
 	// we need a separated filtered manifestwork informers so we only watch the manifestworks that manifestworkreplicaset cares.
 	// This could reduce a lot of memory consumptions
@@ -82,7 +76,6 @@ func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controlle
 	manifestWorkReplicaSetController := manifestworkreplicasetcontroller.NewManifestWorkReplicaSetController(
 		controllerContext.EventRecorder,
 		hubWorkClientSet,
-		hubWorkReplicaSetClient,
 		workInformerFactory.Work().V1alpha1().ManifestWorkReplicaSets(),
 		workInformer,
 		clusterInformerFactory.Cluster().V1beta1().Placements(),
@@ -94,9 +87,6 @@ func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controlle
 	go manifestWorkInformerFactory.Start(ctx.Done())
 
 	go manifestWorkReplicaSetController.Run(ctx, 5)
-
-	// TODO need wait informers is synced?
-	hubWorkClientHolder.Resync(ctx)
 
 	<-ctx.Done()
 	return nil
