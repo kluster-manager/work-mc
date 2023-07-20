@@ -17,21 +17,15 @@ import (
 	"open-cluster-management.io/work/pkg/clients/workclient/receiver"
 	"open-cluster-management.io/work/pkg/clients/workclient/statushash"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
-	"open-cluster-management.io/work/pkg/helper"
 )
 
 type WorkClientHolder struct {
 	workClientSet workclientset.Interface
 	lister        *lister.ManifestWorkLister
-	hubHash       string
 }
 
 func (c *WorkClientHolder) GetWorkClientSet() workclientset.Interface {
 	return c.workClientSet
-}
-
-func (c *WorkClientHolder) GetHubHash() string {
-	return c.hubHash
 }
 
 // TODO holder may be able to create informer to hide the set store?
@@ -65,8 +59,6 @@ func (b *WorkClientBuilder) WithMQTTOptions(options *mqtt.MQTTClientOptions) *Wo
 }
 
 func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClientHolder, error) {
-	var hub string
-
 	lister := &lister.ManifestWorkLister{}
 	workClientSet := &workClientSet{}
 	if b.hubKubeconfig != nil {
@@ -75,7 +67,6 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 			return nil, err
 		}
 
-		hub = b.hubKubeconfig.Host
 		workClientSet.workV1 = kubeWorkClientSet.WorkV1()
 		workClientSet.workV1alpha1 = kubeWorkClientSet.WorkV1alpha1()
 		workClientSet.discoveryClient = kubeWorkClientSet.Discovery()
@@ -83,7 +74,6 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 	// override the workv1 client with cloud event MQTT client
 	if b.mqttOptions != nil && b.mqttOptions.BrokerHost != "" {
-		hub = b.mqttOptions.BrokerHost
 		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, b.clusterName)
 		if err != nil {
 			return nil, err
@@ -120,7 +110,6 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 	return &WorkClientHolder{
 		workClientSet: workClientSet,
-		hubHash:       helper.HubHash(hub),
 		lister:        lister,
 	}, nil
 }

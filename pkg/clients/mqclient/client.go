@@ -161,14 +161,17 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 			if err != nil {
 				klog.Errorf("failed to decode manifests, %v", err)
 			}
-
-			c.result <- Event[T]{Type: "manifests", Object: obj}
+			if event := c.generateManifestEvent(obj); event != nil {
+				c.result <- *event
+			}
 		case "manifestsstatus":
 			obj, err := c.decoder.DecodeManifestStatus(&evt)
 			if err != nil {
 				klog.Errorf("failed to decode manifestsstatus, %v", err)
 			}
-			c.result <- Event[T]{Type: "manifestsstatus", Object: obj}
+			if event := c.generateManifestStatusEvent(obj); event != nil {
+				c.result <- *event
+			}
 		default:
 			klog.Errorf("unsupported event source %s", source)
 		}
@@ -190,8 +193,7 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 		return err
 	}
 
-	objs := c.lister.List()
-	for _, obj := range objs {
+	for _, obj := range c.lister.List() {
 		lastResourceVersion := FindResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
 		currentResourceVersion, err := ParseResourceVersion(obj.GetResourceVersion())
 		if err != nil {
@@ -208,7 +210,7 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 
 	// the manifests do not exist in the hub, but exist in the spoke, delete them
 	for _, rv := range resourceVersions.Versions {
-		obj, exists := c.getObj(rv.ResourceID, objs)
+		obj, exists := c.getObj(rv.ResourceID)
 		if exists {
 			continue
 		}
@@ -258,8 +260,51 @@ func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *
 	return nil
 }
 
-func (c *MessageQueueClient[T]) getObj(resourceID string, objs []T) (obj T, exists bool) {
-	for _, obj := range objs {
+func (c *MessageQueueClient[T]) generateManifestEvent(obj T) *Event[T] {
+	lastObj, exists := c.getObj(string(obj.GetUID()))
+
+	if !exists {
+		return &Event[T]{Type: Added, Object: obj}
+	}
+
+	if !obj.GetDeletionTimestamp().IsZero() {
+		return &Event[T]{Type: Deleted, Object: obj}
+	}
+
+	if obj.GetResourceVersion() == lastObj.GetResourceVersion() {
+		return nil
+	}
+
+	return &Event[T]{Type: Modified, Object: obj}
+}
+
+func (c *MessageQueueClient[T]) generateManifestStatusEvent(obj T) *Event[T] {
+	lastObj, exists := c.getObj(string(obj.GetUID()))
+	if !exists {
+		return nil
+	}
+
+	lastStatusHash, err := c.statusHashGetter.Get(lastObj)
+	if err != nil {
+		klog.Warningf("failed to hash object %s status, %v", lastObj.GetUID(), err)
+		return nil
+	}
+
+	currentStatusHash, err := c.statusHashGetter.Get(obj)
+	if err != nil {
+		klog.Warningf("failed to hash object %s status, %v", obj.GetUID(), err)
+		return nil
+	}
+
+	if lastStatusHash == currentStatusHash {
+		return nil
+	}
+
+	return &Event[T]{Type: StatusModified, Object: obj}
+}
+
+func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool) {
+	for _, obj := range c.lister.List() {
 		if string(obj.GetUID()) == resourceID {
 			return obj, true
 		}

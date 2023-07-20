@@ -21,6 +21,7 @@ import (
 	"open-cluster-management.io/work/pkg/clients/workclient"
 	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
 	"open-cluster-management.io/work/pkg/features"
+	"open-cluster-management.io/work/pkg/helper"
 	"open-cluster-management.io/work/pkg/spoke/auth"
 	"open-cluster-management.io/work/pkg/spoke/controllers/appliedmanifestcontroller"
 	"open-cluster-management.io/work/pkg/spoke/controllers/finalizercontroller"
@@ -148,7 +149,10 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 	hubWorkClientHolder.SetStore(manifestWorkInformer.Informer().GetStore())
 
 	agentID := o.AgentID
-	hubhash := hubWorkClientHolder.GetHubHash()
+	hubhash, err := o.hubHash(hubKubeConfig)
+	if err != nil {
+		return err
+	}
 	if len(agentID) == 0 {
 		agentID = hubhash
 	}
@@ -272,4 +276,16 @@ func (o *WorkloadAgentOptions) hubKubeConfig() (*rest.Config, error) {
 	}
 
 	return hubKubeconfig, nil
+}
+
+func (o *WorkloadAgentOptions) hubHash(hubKubeConfig *rest.Config) (string, error) {
+	if hubKubeConfig != nil {
+		return helper.HubHash(hubKubeConfig.Host), nil
+	}
+
+	if o.mqttOptions != nil && len(o.mqttOptions.BrokerHost) != 0 {
+		return helper.HubHash(o.mqttOptions.BrokerHost), nil
+	}
+
+	return "", fmt.Errorf("failed to get hub hash")
 }

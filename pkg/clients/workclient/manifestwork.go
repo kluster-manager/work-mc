@@ -22,8 +22,8 @@ import (
 	workv1client "open-cluster-management.io/api/client/work/clientset/versioned/typed/work/v1"
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
-	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
+	"open-cluster-management.io/work/pkg/clients/workclient/payload"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
 )
 
@@ -100,9 +100,8 @@ func (mw *CloudEventsManifestWorks) Create(ctx context.Context, manifestWork *wo
 func (mw *CloudEventsManifestWorks) Update(ctx context.Context, manifestWork *workv1.ManifestWork, opts metav1.UpdateOptions) (*workv1.ManifestWork, error) {
 	updatedObj := manifestWork.DeepCopy()
 
-	// the manifest work is deleting and its finalizers are removed, delete it safely
+	// the manifest work is deleting and its finalizers are removed, we can mark the work deleted safely
 	if !updatedObj.DeletionTimestamp.IsZero() && len(updatedObj.Finalizers) == 0 {
-		// mark the work is deleted
 		meta.SetStatusCondition(&updatedObj.Status.Conditions, metav1.Condition{
 			Type:    payload.ManifestDeleted,
 			Status:  metav1.ConditionTrue,

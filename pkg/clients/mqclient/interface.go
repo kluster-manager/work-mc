@@ -16,6 +16,15 @@ const (
 	ResyncManifestsStatusSource = "resync/+/manifestsstatus"
 )
 
+type EventType string
+
+const (
+	Added          EventType = "ADDED"
+	Modified       EventType = "MODIFIED"
+	StatusModified EventType = "STATUSMODIFIED"
+	Deleted        EventType = "DELETED"
+)
+
 type ManifestObject interface {
 	GetUID() types.UID
 	GetResourceVersion() string
@@ -25,7 +34,7 @@ type ManifestObject interface {
 }
 
 type Event[T ManifestObject] struct {
-	Type   string
+	Type   EventType
 	Object T
 }
 

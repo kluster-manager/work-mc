@@ -13,7 +13,7 @@ import (
 
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
-	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
+	"open-cluster-management.io/work/pkg/clients/workclient/payload"
 )
 
 type ManifestWorkDecoder struct {

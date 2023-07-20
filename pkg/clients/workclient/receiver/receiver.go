@@ -9,8 +9,8 @@ import (
 
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
-	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
+	"open-cluster-management.io/work/pkg/clients/workclient/payload"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
 	"open-cluster-management.io/work/pkg/spoke/controllers"
 )
@@ -33,35 +33,31 @@ func NewManifestWorkReceiver(mqClient mqclient.MessageQueueInterface[*workv1.Man
 
 func (r *ManifestWorkReceiver) Start() {
 	for evt := range r.mqClient.SubscriptionResultChan() {
-		resourceType := evt.Type
-		switch resourceType {
-		case "manifests":
-			r.receiveManifest(evt.Object)
-		case "manifestsstatus":
-			r.receiveManifestStatus(evt.Object)
+		eventType := evt.Type
+		switch eventType {
+		case mqclient.Added:
+			r.createManifestWork(evt.Object)
+		case mqclient.Modified:
+			r.updateManifestWork(evt.Object)
+		case mqclient.StatusModified:
+			r.updateManifestWorkStatus(evt.Object)
+		case mqclient.Deleted:
+			r.deleteManifestWork(evt.Object)
 		default:
-			klog.Warningf("unsupported resoure type %s", resourceType)
+			klog.Warningf("unsupported evnet type %s", eventType)
 		}
 	}
 }
 
-func (r *ManifestWorkReceiver) receiveManifest(work *workv1.ManifestWork) {
-	lastWork, exists, err := r.lister.GetByKey(work.Namespace, work.Name)
-	if err != nil {
-		klog.Warningf("failed to get the work from cache %v, ignore", err)
-		return
-	}
+func (r *ManifestWorkReceiver) createManifestWork(work *workv1.ManifestWork) {
+	work.CreationTimestamp = metav1.Now()
+	r.watcher.Receive(watch.Event{Type: watch.Added, Object: work})
+}
 
-	if !exists {
-		work.CreationTimestamp = metav1.Now()
-		r.watcher.Receive(watch.Event{Type: watch.Added, Object: work})
+func (r *ManifestWorkReceiver) updateManifestWork(work *workv1.ManifestWork) {
+	lastWork := r.lister.GetWork(work.UID)
+	if lastWork == nil {
 		return
-	}
-
-	if !work.DeletionTimestamp.IsZero() {
-		klog.Infof("The work %s is deleting", work.UID)
-		work.Generation = lastWork.Generation + 1
-		work.Spec = lastWork.Spec
 	}
 
 	if work.Generation <= lastWork.Generation {
@@ -70,20 +66,19 @@ func (r *ManifestWorkReceiver) receiveManifest(work *workv1.ManifestWork) {
 		return
 	}
 
-	// set required fields back
-	work.CreationTimestamp = lastWork.CreationTimestamp
+	// restore the fields that are maintained by local agent
 	work.Labels = lastWork.Labels
 	work.Annotations = lastWork.Annotations
 	work.Finalizers = lastWork.Finalizers
+	work.CreationTimestamp = lastWork.CreationTimestamp
 	work.Status = lastWork.Status
 
 	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
 }
 
-func (r *ManifestWorkReceiver) receiveManifestStatus(work *workv1.ManifestWork) {
+func (r *ManifestWorkReceiver) updateManifestWorkStatus(work *workv1.ManifestWork) {
 	lastWork := r.lister.GetWork(work.UID)
 	if lastWork == nil {
-		klog.Infof("The work %s is not found from cache, ignore", work.UID)
 		return
 	}
 
@@ -93,6 +88,12 @@ func (r *ManifestWorkReceiver) receiveManifestStatus(work *workv1.ManifestWork) 
 		return
 	}
 
+	// no status change
+	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
+		return
+	}
+
+	// restore the fields that are maintained by local agent
 	work.Name = lastWork.Name
 	work.Namespace = lastWork.Namespace
 	work.Labels = lastWork.Labels
@@ -102,17 +103,28 @@ func (r *ManifestWorkReceiver) receiveManifestStatus(work *workv1.ManifestWork) 
 
 	if meta.IsStatusConditionTrue(work.Status.Conditions, payload.ManifestDeleted) {
 		work.Finalizers = []string{}
-		klog.Infof("Deleting manifestwork %s/%s", work.Namespace, work.Name)
 		r.watcher.Receive(watch.Event{Type: watch.Deleted, Object: work})
-		return
-	}
-
-	// no status change
-	if equality.Semantic.DeepEqual(lastWork.Status, work.Status) {
 		return
 	}
 
 	// the work is handled by agent, we make sure the fainlizer here
 	work.Finalizers = []string{controllers.ManifestWorkFinalizer}
+	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
+}
+
+func (r *ManifestWorkReceiver) deleteManifestWork(work *workv1.ManifestWork) {
+	lastWork := r.lister.GetWork(work.UID)
+	if lastWork == nil {
+		return
+	}
+
+	// the manifest work is deleted by hub, we just restore the fields that are maintained by local agent here
+	work.Labels = lastWork.Labels
+	work.Annotations = lastWork.Annotations
+	work.Finalizers = lastWork.Finalizers
+	work.CreationTimestamp = lastWork.CreationTimestamp
+	work.Spec = lastWork.Spec
+	work.Status = lastWork.Status
+
 	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
 }
