@@ -8,23 +8,20 @@ import (
 	"k8s.io/klog/v2"
 )
 
-type Receiver interface {
-	watch.Interface
-	Receive(evt watch.Event)
-}
-
-// MessageQueueWatcher turns any stream for which you can write a Decoder interface
+// ManifestWorkWatcher turns any stream for which you can write a Decoder interface
 // into a watch.Interface.
-type MessageQueueWatcher struct {
+type ManifestWorkWatcher struct {
 	sync.Mutex
 
 	result chan watch.Event
 	done   chan struct{}
 }
 
-// NewMessageQueueWatcher creates a MessageQueueWatcher from the given configurations.
-func NewMessageQueueWatcher() *MessageQueueWatcher {
-	mw := &MessageQueueWatcher{
+var _ watch.Interface = &ManifestWorkWatcher{}
+
+// NewManifestWorkWatcher creates a ManifestWorkWatcher from the given configurations.
+func NewManifestWorkWatcher() *ManifestWorkWatcher {
+	mw := &ManifestWorkWatcher{
 		// It's easy for a consumer to add buffering via an extra
 		// goroutine/channel, but impossible for them to remove it,
 		// so nonbuffered is better.
@@ -41,12 +38,12 @@ func NewMessageQueueWatcher() *MessageQueueWatcher {
 }
 
 // ResultChan implements Interface.
-func (mw *MessageQueueWatcher) ResultChan() <-chan watch.Event {
+func (mw *ManifestWorkWatcher) ResultChan() <-chan watch.Event {
 	return mw.result
 }
 
 // Stop implements Interface.
-func (mw *MessageQueueWatcher) Stop() {
+func (mw *ManifestWorkWatcher) Stop() {
 	// Call Close() exactly once by locking and setting a flag.
 	mw.Lock()
 	defer mw.Unlock()
@@ -60,7 +57,7 @@ func (mw *MessageQueueWatcher) Stop() {
 }
 
 // receive reads result from the decoder in a loop and sends down the result channel.
-func (mw *MessageQueueWatcher) Receive(evt watch.Event) {
+func (mw *ManifestWorkWatcher) Receive(evt watch.Event) {
 	obj, _ := meta.Accessor(evt.Object)
 	klog.Infof("Receive the event %v for %v", evt.Type, obj.GetName())
 

@@ -3,34 +3,23 @@ package spoke
 import (
 	"context"
 	"fmt"
-	"os"
-	"runtime"
-	"runtime/pprof"
 	"time"
 
 	"github.com/openshift/library-go/pkg/controller/controllercmd"
 	"github.com/spf13/cobra"
 
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/fields"
-	kuberuntime "k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/klog/v2"
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	workclientset "open-cluster-management.io/api/client/work/clientset/versioned"
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
-	workv1lister "open-cluster-management.io/api/client/work/listers/work/v1"
 	ocmfeature "open-cluster-management.io/api/feature"
-	workv1 "open-cluster-management.io/api/work/v1"
-	"open-cluster-management.io/work/pkg/clients"
-	"open-cluster-management.io/work/pkg/clients/mqclients/mqtt"
+	"open-cluster-management.io/work/pkg/clients/workclient"
+	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
 	"open-cluster-management.io/work/pkg/features"
 	"open-cluster-management.io/work/pkg/spoke/auth"
 	"open-cluster-management.io/work/pkg/spoke/controllers/appliedmanifestcontroller"
@@ -57,7 +46,6 @@ type WorkloadAgentOptions struct {
 	SpokeKubeconfigFile                    string
 	SpokeClusterName                       string
 	AgentID                                string
-	MemProfileFile                         string
 	Burst                                  int
 	StatusSyncInterval                     time.Duration
 	AppliedManifestWorkEvictionGracePeriod time.Duration
@@ -87,7 +75,6 @@ func (o *WorkloadAgentOptions) AddFlags(cmd *cobra.Command) {
 		"Location of kubeconfig file to connect to spoke cluster. If this is not set, will use '--kubeconfig' to build client to connect to the managed cluster.")
 	flags.StringVar(&o.SpokeClusterName, "spoke-cluster-name", o.SpokeClusterName, "Name of spoke cluster.")
 	flags.StringVar(&o.AgentID, "agent-id", o.AgentID, "ID of the work agent to identify the work this agent should handle after restart/recovery.")
-	flags.StringVar(&o.MemProfileFile, "memprofile-file", o.MemProfileFile, "Location of memory profile file.")
 	flags.Float32Var(&o.QPS, "spoke-kube-api-qps", o.QPS, "QPS to use while talking with apiserver on spoke cluster.")
 	flags.IntVar(&o.Burst, "spoke-kube-api-burst", o.Burst, "Burst to use while talking with apiserver on spoke cluster.")
 	flags.DurationVar(&o.StatusSyncInterval, "status-sync-interval", o.StatusSyncInterval, "Interval to sync resource status to hub.")
@@ -98,6 +85,26 @@ func (o *WorkloadAgentOptions) AddFlags(cmd *cobra.Command) {
 
 // RunWorkloadAgent starts the controllers on agent to process work from hub.
 func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
+	// build hub client and informer
+	hubKubeConfig, err := o.hubKubeConfig()
+	if err != nil {
+		return err
+	}
+
+	hubWorkClientHolder, err := workclient.NewWorkClientBuilder().
+		WithHubKubeConfig(hubKubeConfig).
+		WithMQTTOptions(o.mqttOptions).
+		WithClusterName(o.SpokeClusterName).
+		NewWorkClientHolder(ctx)
+	if err != nil {
+		return err
+	}
+
+	hubWorkClientSet := hubWorkClientHolder.GetWorkClientSet()
+
+	// Only watch the cluster namespace on hub
+	workInformerFactory := workinformers.NewSharedInformerFactoryWithOptions(hubWorkClientSet, 5*time.Minute, workinformers.WithNamespace(o.SpokeClusterName))
+
 	// load spoke client config and create spoke clients,
 	// the work agent may not running in the spoke/managed cluster.
 	spokeRestConfig, err := o.spokeKubeConfig(controllerContext)
@@ -135,39 +142,13 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 
 	spokeWorkInformerFactory := workinformers.NewSharedInformerFactory(spokeWorkClient, 5*time.Minute)
 
-	// build hub client and informer
-	hubWorkClientBuilder := clients.NewHubWorkClientBuilder().
-		WithHubKubeconfigFile(o.HubKubeconfigFile).
-		WithMQTTOptions(o.mqttOptions).
-		WithClusterName(o.SpokeClusterName).
-		WithRestMapper(restMapper)
-	hubWorkClientHolder, err := hubWorkClientBuilder.NewHubWorkClient(ctx)
-	if err != nil {
-		return err
-	}
-
-	hubWorkClientSet := hubWorkClientHolder.GetClientSet()
-	hubWorkClient := hubWorkClientSet.WorkV1().ManifestWorks(o.SpokeClusterName)
-	hubWorkInformer := cache.NewSharedIndexInformer(
-		&cache.ListWatch{
-			ListFunc: func(options metav1.ListOptions) (kuberuntime.Object, error) {
-				options.FieldSelector = fields.OneTermEqualSelector("metadata.namespace", o.SpokeClusterName).String()
-				return hubWorkClient.List(ctx, options)
-			},
-			WatchFunc: func(options metav1.ListOptions) (watch.Interface, error) {
-				options.FieldSelector = fields.OneTermEqualSelector("metadata.namespace", o.SpokeClusterName).String()
-				return hubWorkClient.Watch(ctx, options)
-			},
-		},
-		&workv1.ManifestWork{},
-		5*time.Minute,
-		cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc},
-	)
-	hubWorkLister := workv1lister.NewManifestWorkLister(hubWorkInformer.GetIndexer())
-	hubhash := hubWorkClientHolder.GetHubHash()
-	hubWorkClientHolder.SetStore(hubWorkInformer.GetStore())
+	manifestWorkClient := hubWorkClientSet.WorkV1().ManifestWorks(o.SpokeClusterName)
+	manifestWorkInformer := workInformerFactory.Work().V1().ManifestWorks()
+	manifestWorkLister := workInformerFactory.Work().V1().ManifestWorks().Lister().ManifestWorks(o.SpokeClusterName)
+	hubWorkClientHolder.SetStore(manifestWorkInformer.Informer().GetStore())
 
 	agentID := o.AgentID
+	hubhash := hubWorkClientHolder.GetHubHash()
 	if len(agentID) == 0 {
 		agentID = hubhash
 	}
@@ -175,8 +156,7 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 	validator := auth.NewFactory(
 		spokeRestConfig,
 		spokeKubeClient,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkInformer,
 		o.SpokeClusterName,
 		controllerContext.EventRecorder,
 		restMapper,
@@ -187,22 +167,21 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 		spokeDynamicClient,
 		spokeKubeClient,
 		spokeAPIExtensionClient,
-		hubWorkClient,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkClient,
+		manifestWorkInformer,
+		manifestWorkLister,
 		spokeWorkClient.WorkV1().AppliedManifestWorks(),
 		spokeWorkInformerFactory.Work().V1().AppliedManifestWorks(),
+		hubhash, agentID,
 		restMapper,
 		validator,
-		o.SpokeClusterName, hubhash, agentID,
 	)
 
 	addFinalizerController := finalizercontroller.NewAddFinalizerController(
 		controllerContext.EventRecorder,
-		hubWorkClient,
-		hubWorkInformer,
-		hubWorkLister,
-		o.SpokeClusterName,
+		manifestWorkClient,
+		manifestWorkInformer,
+		manifestWorkLister,
 	)
 
 	appliedManifestWorkFinalizeController := finalizercontroller.NewAppliedManifestWorkFinalizeController(
@@ -215,47 +194,45 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 
 	manifestWorkFinalizeController := finalizercontroller.NewManifestWorkFinalizeController(
 		controllerContext.EventRecorder,
-		hubWorkClient,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkClient,
+		manifestWorkInformer,
+		manifestWorkLister,
 		spokeWorkClient.WorkV1().AppliedManifestWorks(),
 		spokeWorkInformerFactory.Work().V1().AppliedManifestWorks(),
-		o.SpokeClusterName, hubhash,
+		hubhash,
 	)
 
 	unmanagedAppliedManifestWorkController := finalizercontroller.NewUnManagedAppliedWorkController(
 		controllerContext.EventRecorder,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkInformer,
+		manifestWorkLister,
 		spokeWorkClient.WorkV1().AppliedManifestWorks(),
 		spokeWorkInformerFactory.Work().V1().AppliedManifestWorks(),
 		o.AppliedManifestWorkEvictionGracePeriod,
-		o.SpokeClusterName, hubhash, agentID,
+		hubhash, agentID,
 	)
 
 	appliedManifestWorkController := appliedmanifestcontroller.NewAppliedManifestWorkController(
 		controllerContext.EventRecorder,
 		spokeDynamicClient,
-		hubWorkClient,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkClient,
+		manifestWorkInformer,
+		manifestWorkLister,
 		spokeWorkClient.WorkV1().AppliedManifestWorks(),
 		spokeWorkInformerFactory.Work().V1().AppliedManifestWorks(),
-		o.SpokeClusterName,
 		hubhash,
 	)
 
 	availableStatusController := statuscontroller.NewAvailableStatusController(
 		controllerContext.EventRecorder,
 		spokeDynamicClient,
-		hubWorkClient,
-		hubWorkInformer,
-		hubWorkLister,
+		manifestWorkClient,
+		manifestWorkInformer,
+		manifestWorkLister,
 		o.StatusSyncInterval,
-		o.SpokeClusterName,
 	)
 
-	go hubWorkInformer.Run(ctx.Done())
+	go workInformerFactory.Start(ctx.Done())
 	go spokeWorkInformerFactory.Start(ctx.Done())
 
 	go manifestWorkController.Run(ctx, 1)
@@ -265,26 +242,6 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 	go appliedManifestWorkController.Run(ctx, 1)
 	go manifestWorkFinalizeController.Run(ctx, manifestWorkFinalizeControllerWorkers)
 	go availableStatusController.Run(ctx, availableStatusControllerWorkers)
-
-	// TODO need wait informers is synced?
-	hubWorkClientHolder.Resync(ctx)
-
-	if len(o.MemProfileFile) != 0 {
-		// wait all controllers are started
-		time.Sleep(30 * time.Second)
-
-		f, err := os.Create(o.MemProfileFile)
-		if err != nil {
-			klog.Fatal("could not create memory profile: ", err)
-		}
-		defer f.Close()
-
-		runtime.GC() // get up-to-date statistics
-
-		if err := pprof.WriteHeapProfile(f); err != nil {
-			klog.Fatalf("could not write memory profile: ", err)
-		}
-	}
 
 	<-ctx.Done()
 
@@ -302,4 +259,17 @@ func (o *WorkloadAgentOptions) spokeKubeConfig(controllerContext *controllercmd.
 		return nil, fmt.Errorf("unable to load spoke kubeconfig from file %q: %w", o.SpokeKubeconfigFile, err)
 	}
 	return spokeRestConfig, nil
+}
+
+func (o *WorkloadAgentOptions) hubKubeConfig() (*rest.Config, error) {
+	if len(o.HubKubeconfigFile) == 0 {
+		return nil, nil
+	}
+
+	hubKubeconfig, err := clientcmd.BuildConfigFromFlags("", o.HubKubeconfigFile)
+	if err != nil {
+		return nil, err
+	}
+
+	return hubKubeconfig, nil
 }

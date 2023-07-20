@@ -17,7 +17,6 @@ import (
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 
@@ -26,8 +25,8 @@ import (
 	"github.com/openshift/library-go/pkg/operator/events"
 	"github.com/pkg/errors"
 	workv1client "open-cluster-management.io/api/client/work/clientset/versioned/typed/work/v1"
-	workv1informer "open-cluster-management.io/api/client/work/informers/externalversions/work/v1"
-	workv1lister "open-cluster-management.io/api/client/work/listers/work/v1"
+	workinformer "open-cluster-management.io/api/client/work/informers/externalversions/work/v1"
+	worklister "open-cluster-management.io/api/client/work/listers/work/v1"
 	workapiv1 "open-cluster-management.io/api/work/v1"
 
 	"open-cluster-management.io/work/pkg/helper"
@@ -46,16 +45,15 @@ var (
 // fetched from hub cluster on spoke cluster.
 type ManifestWorkController struct {
 	manifestWorkClient        workv1client.ManifestWorkInterface
-	manifestWorkLister        workv1lister.ManifestWorkLister
+	manifestWorkLister        worklister.ManifestWorkNamespaceLister
 	appliedManifestWorkClient workv1client.AppliedManifestWorkInterface
-	appliedManifestWorkLister workv1lister.AppliedManifestWorkLister
+	appliedManifestWorkLister worklister.AppliedManifestWorkLister
 	spokeDynamicClient        dynamic.Interface
+	hubHash                   string
+	agentID                   string
 	restMapper                meta.RESTMapper
 	appliers                  *apply.Appliers
 	validator                 auth.ExecutorValidator
-	spokeClusterName          string
-	hubHash                   string
-	agentID                   string
 }
 
 type applyResult struct {
@@ -72,16 +70,15 @@ func NewManifestWorkController(
 	spokeKubeClient kubernetes.Interface,
 	spokeAPIExtensionClient apiextensionsclient.Interface,
 	manifestWorkClient workv1client.ManifestWorkInterface,
-	manifestWorkInformer cache.SharedIndexInformer,
-	manifestWorkLister workv1lister.ManifestWorkLister,
+	manifestWorkInformer workinformer.ManifestWorkInformer,
+	manifestWorkLister worklister.ManifestWorkNamespaceLister,
 	appliedManifestWorkClient workv1client.AppliedManifestWorkInterface,
-	appliedManifestWorkInformer workv1informer.AppliedManifestWorkInformer,
+	appliedManifestWorkInformer workinformer.AppliedManifestWorkInformer,
+	hubHash, agentID string,
 	restMapper meta.RESTMapper,
-	validator auth.ExecutorValidator,
-	spokeClusterName, hubHash, agentID string) factory.Controller {
+	validator auth.ExecutorValidator) factory.Controller {
 
 	controller := &ManifestWorkController{
-		spokeClusterName:          spokeClusterName,
 		manifestWorkClient:        manifestWorkClient,
 		manifestWorkLister:        manifestWorkLister,
 		appliedManifestWorkClient: appliedManifestWorkClient,
@@ -98,7 +95,7 @@ func NewManifestWorkController(
 		WithInformersQueueKeyFunc(func(obj runtime.Object) string {
 			accessor, _ := meta.Accessor(obj)
 			return accessor.GetName()
-		}, manifestWorkInformer).
+		}, manifestWorkInformer.Informer()).
 		WithFilteredEventsInformersQueueKeyFunc(
 			helper.AppliedManifestworkQueueKeyFunc(hubHash),
 			helper.AppliedManifestworkHubHashFilter(hubHash),
@@ -113,7 +110,7 @@ func (m *ManifestWorkController) sync(ctx context.Context, controllerContext fac
 	manifestWorkName := controllerContext.QueueKey()
 	klog.V(4).Infof("Reconciling ManifestWork %q", manifestWorkName)
 
-	manifestWork, err := m.manifestWorkLister.ManifestWorks(m.spokeClusterName).Get(manifestWorkName)
+	manifestWork, err := m.manifestWorkLister.Get(manifestWorkName)
 	if apierrors.IsNotFound(err) {
 		// work not found, could have been deleted, do nothing.
 		return nil

@@ -8,34 +8,29 @@ import (
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	workv1 "open-cluster-management.io/api/work/v1"
-	"open-cluster-management.io/work/pkg/clients/mqclients/payload"
+	"open-cluster-management.io/work/pkg/clients/mqclient"
+	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-type Decoder interface {
-	DecodeSpec(*cloudevents.Event) (*workv1.ManifestWork, error)
-	DecodeStatus(*cloudevents.Event) (*workv1.ManifestWork, error)
-	DecodeSpecResyncRequest(*cloudevents.Event) (*payload.ManifestVersionList, error)
-	DecodeStatusResyncRequest(*cloudevents.Event) (*payload.ManifestStatusHashList, error)
-}
-
-type MQTTDecoder struct {
+type ManifestWorkDecoder struct {
 	clusterName string
-	restMapper  meta.RESTMapper
 }
 
-func NewMQTTDecoder(clusterName string, restMapper meta.RESTMapper) *MQTTDecoder {
-	return &MQTTDecoder{
-		clusterName: clusterName,
-		restMapper:  restMapper,
-	}
+var _ mqclient.Decoder[*workv1.ManifestWork] = &ManifestWorkDecoder{}
+
+func NewManifestWorkDecoder() *ManifestWorkDecoder {
+	return &ManifestWorkDecoder{}
 }
 
-func (d *MQTTDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestWorkDecoder) WithClusterName(clusterName string) {
+	d.clusterName = clusterName
+}
+
+func (d *ManifestWorkDecoder) DecodeManifest(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
@@ -103,7 +98,7 @@ func (d *MQTTDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, 
 	return work, nil
 }
 
-func (d *MQTTDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestWorkDecoder) DecodeManifestStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
@@ -151,22 +146,4 @@ func (d *MQTTDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork
 	}
 
 	return work, nil
-}
-
-func (d *MQTTDecoder) DecodeSpecResyncRequest(evt *cloudevents.Event) (*payload.ManifestVersionList, error) {
-	versions := &payload.ManifestVersionList{}
-	data := evt.Data()
-	if err := json.Unmarshal(data, versions); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal spec reync request payload %s, %v", string(data), err)
-	}
-	return versions, nil
-}
-
-func (d *MQTTDecoder) DecodeStatusResyncRequest(evt *cloudevents.Event) (*payload.ManifestStatusHashList, error) {
-	hashes := &payload.ManifestStatusHashList{}
-	data := evt.Data()
-	if err := json.Unmarshal(data, hashes); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal status reync request payload %s, %v", string(data), err)
-	}
-	return hashes, nil
 }

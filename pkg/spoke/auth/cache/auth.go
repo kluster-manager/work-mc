@@ -44,7 +44,7 @@ func NewExecutorCacheValidator(
 	ctx context.Context,
 	recorder events.Recorder,
 	spokeKubeClient kubernetes.Interface,
-	manifestWorkLister worklister.ManifestWorkLister,
+	manifestWorkLister worklister.ManifestWorkNamespaceLister,
 	restMapper meta.RESTMapper,
 	validator *basic.SarValidator,
 ) *sarCacheValidator {
