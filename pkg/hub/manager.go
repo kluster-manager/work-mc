@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"os"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,11 +39,18 @@ func (o *WorkHubManagerOptions) AddFlags(cmd *cobra.Command) {
 // RunWorkHubManager starts the controllers on hub.
 func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
 	// TODO get source id
-	hubWorkClientHolder, err := workclient.NewWorkClientBuilder("hub").
-		WithCloudEventTypes(workclient.ManifestBundleGVR).
+	hubWorkClientBuilder := workclient.NewWorkClientBuilder("hub").
 		WithHubKubeConfig(controllerContext.KubeConfig).
-		WithMQTTOptions(o.mqttOptions).
-		NewWorkClientHolder(ctx)
+		WithMQTTOptions(o.mqttOptions)
+
+	enableManifestBundle := os.Getenv("ENABLE_MANIFEST_BUNDLE_EVENT")
+	if enableManifestBundle == "true" || enableManifestBundle == "yes" {
+		hubWorkClientBuilder = hubWorkClientBuilder.WithCloudEventTypes(workclient.ManifestBundleGVR)
+	} else {
+		hubWorkClientBuilder = hubWorkClientBuilder.WithCloudEventTypes(workclient.ManifestGVR)
+	}
+
+	hubWorkClientHolder, err := hubWorkClientBuilder.NewWorkClientHolder(ctx)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,9 @@ spec:
       - name: work-hub-controller
         image: quay.io/open-cluster-management/work:latest
         imagePullPolicy: Always
+        env:
+        - name: ENABLE_MANIFEST_BUNDLE_EVENT
+          value: "true"
         args:
           - "/work"
           - "manager"
@@ -26,10 +29,8 @@ spec:
           - "--mqtt-broker-host=mosquitto:1883"
           - "--mqtt-username=admin"
           - "--mqtt-password=password"
-          - "--mqtt-sub-topic=clusters/+/manifestsstatus"
-          - "--mqtt-pub-topic=clusters/+/manifests"
-          - "--mqtt-resync-request-topic=resync/clusters/manifestsstatus"
-          - "--mqtt-resync-response-topic=resync/+/manifests"
+          - "--mqtt-sub-qos=1"
+          - "--mqtt-response-qos=1"
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

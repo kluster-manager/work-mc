@@ -3,6 +3,7 @@ package workclient
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
@@ -52,6 +53,7 @@ type WorkClientBuilder struct {
 	eventTypes    []mqclient.GroupVersionResource
 	source        string
 	clusterName   string
+	restMapper    meta.RESTMapper
 }
 
 func NewWorkClientBuilder(source string) *WorkClientBuilder {
@@ -80,6 +82,11 @@ func (b *WorkClientBuilder) WithMQTTOptions(options *mqtt.MQTTClientOptions) *Wo
 	return b
 }
 
+func (b *WorkClientBuilder) WithRestMapper(restMapper meta.RESTMapper) *WorkClientBuilder {
+	b.restMapper = restMapper
+	return b
+}
+
 func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClientHolder, error) {
 	lister := &lister.ManifestWorkLister{}
 	workClientSet := &workClientSet{}
@@ -105,7 +112,8 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		mqClient := mqclient.NewMessageQueueClient[*workv1.ManifestWork](
 			b.source,
-			subClient, pubClient,
+			subClient,
+			pubClient,
 			lister,
 			hashGetter,
 		)
@@ -113,14 +121,20 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		for _, gvr := range b.eventTypes {
 			if gvr == ManifestBundleGVR {
-				decoder := decoder.NewManifestWorkDecoder()
+				decoder := decoder.NewManifestWorkDecoder(b.restMapper)
 				decoder.WithClusterName(b.clusterName)
 				encoder := encoder.NewManifestWorkEncoder()
 
 				mqClient.WithEventDataHandler(gvr, encoder, decoder)
 			}
 
-			// TODO ManifestGVR
+			if gvr == ManifestGVR {
+				decoder := decoder.NewManifestDecoder(b.restMapper)
+				decoder.WithClusterName(b.clusterName)
+				encoder := encoder.NewManifestEncoder()
+
+				mqClient.WithEventDataHandler(gvr, encoder, decoder)
+			}
 		}
 
 		watcher := watcher.NewManifestWorkWatcher()

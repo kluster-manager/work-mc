@@ -24,6 +24,10 @@ type GroupVersionResource struct {
 	Resource string
 }
 
+func (gvr *GroupVersionResource) String() string {
+	return fmt.Sprintf("%s.%s.%s", gvr.Group, gvr.Version, gvr.Resource)
+}
+
 type CloudEventType struct {
 	GroupVersionResource
 	SubResource string
@@ -31,12 +35,13 @@ type CloudEventType struct {
 }
 
 func (t *CloudEventType) String() string {
-	return fmt.Sprintf("%s.%s.%s.%s.%s", t.Group, t.Version, t.Resource, t.SubResource, t.Action)
+	return fmt.Sprintf("%s.%s.%s", t.GroupVersionResource.String(), t.SubResource, t.Action)
 }
 
 func ParseCloudEventType(eventType string) (*CloudEventType, error) {
 	types := strings.Split(eventType, ".")
-	if len(types) != 5 {
+	length := len(types)
+	if length < 5 {
 		return nil, fmt.Errorf("bad format for eventType")
 	}
 
@@ -44,11 +49,11 @@ func ParseCloudEventType(eventType string) (*CloudEventType, error) {
 
 	return &CloudEventType{
 		GroupVersionResource: GroupVersionResource{
-			Group:    types[0],
-			Version:  types[1],
-			Resource: types[2],
+			Group:    strings.Join(types[0:length-4], "."),
+			Version:  types[length-4],
+			Resource: types[length-3],
 		},
-		SubResource: types[3],
-		Action:      types[4],
+		SubResource: types[length-2],
+		Action:      types[length-1],
 	}, nil
 }

@@ -28,10 +28,8 @@ spec:
           - "--mqtt-broker-host=172.18.0.2:31320"
           - "--mqtt-username=admin"
           - "--mqtt-password=password"
-          - "--mqtt-sub-topic=clusters/cluster1/manifests"
-          - "--mqtt-pub-topic=clusters/cluster1/manifestsstatus"
-          - "--mqtt-resync-request-topic=resync/cluster1/manifests"
-          - "--mqtt-resync-response-topic=resync/clusters/manifestsstatus"
+          - "--mqtt-sub-qos=1"
+          - "--mqtt-response-qos=1"
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

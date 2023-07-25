@@ -62,7 +62,7 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String()) // TODO do we need to set id, time and data content type??
 	evt.SetSource(c.source)
-	evt.SetType(fmt.Sprintf("%s", eventType))
+	evt.SetType(eventType.String())
 	evt.SetTime(time.Now())
 
 	switch eventType.SubResource {
@@ -134,12 +134,12 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEven
 	var err error
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		evt, err = encoder.EncodeSpec(fmt.Sprintf("%s", eventType), c.source, obj)
+		evt, err = encoder.EncodeSpec(eventType.String(), c.source, obj)
 		if err != nil {
 			return err
 		}
 	case SubResourceStatus:
-		evt, err = encoder.EncodeStatus(fmt.Sprintf("%s", eventType), c.source, obj)
+		evt, err = encoder.EncodeStatus(eventType.String(), c.source, obj)
 		if err != nil {
 			return err
 		}
@@ -166,7 +166,7 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 
 		decoder, ok := c.decoders[eventType.GroupVersionResource]
 		if !ok {
-			klog.Errorf("failed to find the decoder for event type %s", eventType)
+			klog.Warningf("failed to find the decoder for event type %s, skip", eventType)
 			return
 		}
 
