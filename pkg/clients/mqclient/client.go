@@ -3,11 +3,12 @@ package mqclient
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	cloudevents "github.com/cloudevents/sdk-go/v2"
-	cecontext "github.com/cloudevents/sdk-go/v2/context"
+	cloudeventscontext "github.com/cloudevents/sdk-go/v2/context"
 	"github.com/google/uuid"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,52 +17,65 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-const (
-	manifestsResyncRequest        = "io.open-cluster-management.v1.manifests.resync_request"
-	manifestsResyncResponse       = "io.open-cluster-management.v1.manifests.resync_response"
-	manifestsstatusResyncRequest  = "io.open-cluster-management.v1.manifestsstatus.resync_request"
-	manifestsstatusResyncResponse = "io.open-cluster-management.v1.manifestsstatus.resync_response"
-)
+const resyncRespTopicKey = "resyncRespTopic"
 
 type MessageQueueClient[T ManifestObject] struct {
 	subClient        cloudevents.Client
 	pubClient        cloudevents.Client
 	lister           Lister[T]
-	decoder          Decoder[T]
-	encoder          Encoder[T]
+	decoders         map[GroupVersionResource]Decoder[T]
+	encoders         map[GroupVersionResource]Encoder[T]
 	statusHashGetter StatusHashGetter[T]
 	result           chan Event[T]
+	source           string
+	clusterName      string
 }
 
 func NewMessageQueueClient[T ManifestObject](
+	source string,
 	subClient, pubClinet cloudevents.Client,
 	lister Lister[T],
-	decoder Decoder[T],
-	encoder Encoder[T],
 	statusHashGetter StatusHashGetter[T],
 ) *MessageQueueClient[T] {
 	return &MessageQueueClient[T]{
 		subClient:        subClient,
 		pubClient:        pubClinet,
 		lister:           lister,
-		decoder:          decoder,
-		encoder:          encoder,
+		decoders:         make(map[GroupVersionResource]Decoder[T]),
+		encoders:         make(map[GroupVersionResource]Encoder[T]),
 		statusHashGetter: statusHashGetter,
 		result:           make(chan Event[T]),
+		source:           source,
 	}
 }
 
-func (c *MessageQueueClient[T]) Resync(ctx context.Context, source string) error {
-	var eventType string
-	var data any
-	_, _, resourceType := SplitSource(source)
+func (c *MessageQueueClient[T]) WithEventDataHandler(gvr GroupVersionResource, encoder Encoder[T], decoder Decoder[T]) {
+	c.decoders[gvr] = decoder
+	c.encoders[gvr] = encoder
+}
 
-	objs := c.lister.List()
-	switch {
-	case resourceType == "resyncmanifests":
+func (c *MessageQueueClient[T]) WithClusterName(clusterName string) {
+	c.clusterName = clusterName
+}
+
+func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEventType) error {
+	evt := cloudevents.NewEvent()
+	evt.SetID(uuid.New().String()) // TODO do we need to set id, time and data content type??
+	evt.SetSource(c.source)
+	evt.SetType(fmt.Sprintf("%s", eventType))
+	evt.SetTime(time.Now())
+
+	switch eventType.SubResource {
+	case SubResourceSpec:
+		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
+			//TODO set the topic from outside
+			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("clusters/%s/manifests", c.clusterName))
+		}
+
+		objs := c.lister.List()
 		resourceVersions := &payload.ManifestVersionList{Versions: make([]payload.ManifestVersion, 0, len(objs))}
 		for i, obj := range objs {
-			resourceVersion, err := ParseResourceVersion(obj.GetResourceVersion())
+			resourceVersion, err := strconv.ParseInt(obj.GetResourceVersion(), 10, 64)
 			if err != nil {
 				return err
 			}
@@ -72,9 +86,16 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, source string) error
 			}
 		}
 
-		eventType = manifestsResyncRequest
-		data = resourceVersions
-	case resourceType == "resyncmanifestsstatus":
+		if err := evt.SetData(cloudevents.ApplicationJSON, resourceVersions); err != nil {
+			return fmt.Errorf("failed to set data to cloud event: %v", err)
+		}
+	case SubResourceStatus:
+		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
+			//TODO set the topic from outside
+			evt.SetExtension(resyncRespTopicKey, "clusters/+/manifestsstatus")
+		}
+
+		objs := c.lister.List()
 		hashes := &payload.ManifestStatusHashList{Hashes: make([]payload.ManifestStatusHash, 0, len(objs))}
 		for i, obj := range objs {
 			statusHash, err := c.statusHashGetter.Get(obj)
@@ -88,24 +109,14 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, source string) error
 			}
 		}
 
-		eventType = manifestsstatusResyncRequest
-		data = hashes
+		if err := evt.SetData(cloudevents.ApplicationJSON, hashes); err != nil {
+			return fmt.Errorf("failed to set data to cloud event: %v", err)
+		}
 	default:
-		return fmt.Errorf("unsupported event source %s", source)
+		return fmt.Errorf("unsupported event source %s", eventType)
 	}
 
-	evt := cloudevents.NewEvent()
-	evt.SetID(uuid.New().String()) // TODO do we need to set id, time and data content type??
-	evt.SetSource(source)
-	evt.SetType(eventType)
-	evt.SetTime(time.Now())
-	evt.SetDataContentType(cloudevents.ApplicationJSON)
-	if err := evt.SetData(cloudevents.ApplicationJSON, data); err != nil {
-		return fmt.Errorf("failed to set data to cloud event: %v", err)
-	}
-
-	// TODO we may build different cloud event context with different event system
-	if result := c.pubClient.Send(cecontext.WithTopic(ctx, source), evt); cloudevents.IsUndelivered(result) {
+	if result := c.pubClient.Send(ctx, evt); cloudevents.IsUndelivered(result) {
 		return fmt.Errorf("failed to send: %v", result)
 	}
 
@@ -113,29 +124,31 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, source string) error
 	return nil
 }
 
-func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType, source string, obj T) error {
+func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEventType, obj T) error {
+	encoder, ok := c.encoders[eventType.GroupVersionResource]
+	if !ok {
+		return fmt.Errorf("failed to find the encoder for event type %s", eventType)
+	}
+
 	var evt *cloudevents.Event
 	var err error
-
-	_, _, resourceType := SplitSource(source)
-	switch {
-	case resourceType == "manifests":
-		evt, err = c.encoder.EncodeManifest(eventType, source, obj)
+	switch eventType.SubResource {
+	case SubResourceSpec:
+		evt, err = encoder.EncodeSpec(fmt.Sprintf("%s", eventType), c.source, obj)
 		if err != nil {
 			return err
 		}
-	case resourceType == "manifestsstatus":
-		evt, err = c.encoder.EncodeManifestStatus(eventType, source, obj)
+	case SubResourceStatus:
+		evt, err = encoder.EncodeStatus(fmt.Sprintf("%s", eventType), c.source, obj)
 		if err != nil {
 			return err
 		}
 	default:
-		return fmt.Errorf("unsupported event source %s", source)
+		return fmt.Errorf("unsupported event eventType %s", eventType)
 	}
 
-	// TODO we may build different cloud event context with different event system
-	if result := c.pubClient.Send(cecontext.WithTopic(ctx, source), *evt); cloudevents.IsUndelivered(result) {
-		return fmt.Errorf("failed to send event [%s] %s, %v", source, evt, result)
+	if result := c.pubClient.Send(ctx, *evt); cloudevents.IsUndelivered(result) {
+		return fmt.Errorf("failed to send event %s, %v", evt, result)
 	}
 
 	klog.Infof("Sent event:\n%s", evt)
@@ -145,35 +158,58 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType, source s
 func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 	if err := c.subClient.StartReceiver(ctx, func(ctx context.Context, evt cloudevents.Event) {
 		klog.Infof("Received event:\n%s", evt)
-		source := evt.Source()
-		_, clusterName, resourceType := SplitSource(source)
-		switch resourceType {
-		case "resyncmanifests":
-			if err := c.resyncManifests(ctx, clusterName, &evt); err != nil {
-				klog.Errorf("failed to resync manifests, %v", err)
+		eventType, err := ParseCloudEventType(evt.Type())
+		if err != nil {
+			klog.Errorf("failed to parse cloud event type, %v", err)
+			return
+		}
+
+		decoder, ok := c.decoders[eventType.GroupVersionResource]
+		if !ok {
+			klog.Errorf("failed to find the decoder for event type %s", eventType)
+			return
+		}
+
+		if eventType.Action == ResyncRequestAction {
+			switch eventType.SubResource {
+			case SubResourceSpec:
+				if err := c.resyncSpecs(ctx, eventType.GroupVersionResource, &evt); err != nil {
+					klog.Errorf("failed to resync manifests, %v", err)
+				}
+			case SubResourceStatus:
+				if err := c.resyncStatus(ctx, eventType.GroupVersionResource, &evt); err != nil {
+					klog.Errorf("failed to resync manifestsstatus, %v", err)
+				}
+			default:
+				klog.Errorf("unsupported event type %s", eventType)
 			}
-		case "resyncmanifestsstatus":
-			if err := c.resyncManifestsStatus(ctx, &evt); err != nil {
-				klog.Errorf("failed to resync manifestsstatus, %v", err)
-			}
-		case "manifests":
-			obj, err := c.decoder.DecodeManifest(&evt)
+
+			return
+		}
+
+		switch eventType.SubResource {
+		case SubResourceSpec:
+			obj, err := decoder.DecodeSpec(&evt)
 			if err != nil {
 				klog.Errorf("failed to decode manifests, %v", err)
+				return
 			}
+
 			if event := c.generateManifestEvent(obj); event != nil {
 				c.result <- *event
 			}
-		case "manifestsstatus":
-			obj, err := c.decoder.DecodeManifestStatus(&evt)
+		case SubResourceStatus:
+			obj, err := decoder.DecodeStatus(&evt)
 			if err != nil {
 				klog.Errorf("failed to decode manifestsstatus, %v", err)
+				return
 			}
+
 			if event := c.generateManifestStatusEvent(obj); event != nil {
 				c.result <- *event
 			}
 		default:
-			klog.Errorf("unsupported event source %s", source)
+			klog.Errorf("unsupported event type %s", eventType)
 		}
 	}); err != nil {
 		return err
@@ -187,22 +223,29 @@ func (c *MessageQueueClient[T]) SubscriptionResultChan() <-chan Event[T] {
 }
 
 // hub responses spoke resync request
-func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName string, evt *cloudevents.Event) error {
-	resourceVersions, err := DecodeSpecResyncRequest(evt)
+func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersionResource, evt *cloudevents.Event) error {
+	resourceVersions, err := payload.DecodeSpecResyncRequest(evt)
 	if err != nil {
 		return err
 	}
 
+	eventType := CloudEventType{
+		GroupVersionResource: gvr,
+		SubResource:          SubResourceSpec,
+		Action:               ResyncResponseAction,
+	}
+
+	cloudeventCtx := c.toCloudEventContext(ctx, evt)
+
 	for _, obj := range c.lister.List() {
-		lastResourceVersion := FindResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
-		currentResourceVersion, err := ParseResourceVersion(obj.GetResourceVersion())
+		lastResourceVersion := findResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
+		currentResourceVersion, err := strconv.ParseInt(obj.GetResourceVersion(), 10, 64)
 		if err != nil {
 			continue
 		}
 
 		if currentResourceVersion > lastResourceVersion {
-			soruce := strings.Replace(ManifestsSource, "+", obj.GetNamespace(), -1)
-			if err := c.Publish(ctx, manifestsResyncResponse, soruce, obj); err != nil {
+			if err := c.Publish(cloudeventCtx, eventType, obj); err != nil {
 				return err
 			}
 		}
@@ -216,8 +259,7 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 		}
 
 		obj.SetDeletionTimestamp(&metav1.Time{})
-		soruce := strings.Replace(ManifestsSource, "+", obj.GetNamespace(), -1)
-		if err := c.Publish(ctx, manifestsResyncResponse, soruce, obj); err != nil {
+		if err := c.Publish(cloudeventCtx, eventType, obj); err != nil {
 			return err
 		}
 	}
@@ -226,14 +268,20 @@ func (c *MessageQueueClient[T]) resyncManifests(ctx context.Context, clusterName
 }
 
 // spoke responses hub resync request
-func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *cloudevents.Event) error {
-	statusHashes, err := DecodeStatusResyncRequest(evt)
+func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersionResource, evt *cloudevents.Event) error {
+	statusHashes, err := payload.DecodeStatusResyncRequest(evt)
 	if err != nil {
 		return err
 	}
 
+	eventType := CloudEventType{
+		GroupVersionResource: gvr,
+		SubResource:          SubResourceSpec,
+		Action:               ResyncResponseAction,
+	}
+
 	for _, obj := range c.lister.List() {
-		lastHash, ok := FindStatusHash(string(obj.GetUID()), statusHashes.Hashes)
+		lastHash, ok := findStatusHash(string(obj.GetUID()), statusHashes.Hashes)
 		if !ok {
 			// the manifest is not on the hub, but exists on the spoke, ignore this work,
 			// wait for the hub delete the manifest
@@ -251,8 +299,7 @@ func (c *MessageQueueClient[T]) resyncManifestsStatus(ctx context.Context, evt *
 			continue
 		}
 
-		soruce := strings.Replace(ManifestsStatusSource, "+", obj.GetNamespace(), -1)
-		if err := c.Publish(ctx, manifestsstatusResyncResponse, soruce, obj); err != nil {
+		if err := c.Publish(c.toCloudEventContext(ctx, evt), eventType, obj); err != nil {
 			return err
 		}
 	}
@@ -303,6 +350,17 @@ func (c *MessageQueueClient[T]) generateManifestStatusEvent(obj T) *Event[T] {
 	return &Event[T]{Type: StatusModified, Object: obj}
 }
 
+// TODO support more protocals
+func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cloudevents.Event) context.Context {
+	resyncRespTopic, err := evt.Context.GetExtension(resyncRespTopicKey)
+	if err != nil {
+		klog.Infof("the %s is not found, %v", err)
+		return ctx
+	}
+
+	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
+}
+
 func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool) {
 	for _, obj := range c.lister.List() {
 		if string(obj.GetUID()) == resourceID {
@@ -311,4 +369,24 @@ func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool) {
 	}
 
 	return obj, false
+}
+
+func findResourceVersion(id string, versions []payload.ManifestVersion) int64 {
+	for _, version := range versions {
+		if id == version.ResourceID {
+			return version.ResourceVersion
+		}
+	}
+
+	return 0
+}
+
+func findStatusHash(id string, hashes []payload.ManifestStatusHash) (string, bool) {
+	for _, hash := range hashes {
+		if id == hash.ResourceID {
+			return hash.StatusHash, true
+		}
+	}
+
+	return "", false
 }

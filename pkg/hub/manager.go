@@ -8,11 +8,12 @@ import (
 
 	"github.com/openshift/library-go/pkg/controller/controllercmd"
 	"github.com/spf13/cobra"
+
 	clusterclientset "open-cluster-management.io/api/client/cluster/clientset/versioned"
 	clusterinformers "open-cluster-management.io/api/client/cluster/informers/externalversions"
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
 	"open-cluster-management.io/work/pkg/clients/workclient"
-	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
+	"open-cluster-management.io/work/pkg/clients/workclient/protocal/mqtt"
 	"open-cluster-management.io/work/pkg/hub/controllers/manifestworkreplicasetcontroller"
 )
 
@@ -36,7 +37,9 @@ func (o *WorkHubManagerOptions) AddFlags(cmd *cobra.Command) {
 
 // RunWorkHubManager starts the controllers on hub.
 func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
-	hubWorkClientHolder, err := workclient.NewWorkClientBuilder().
+	// TODO get source id
+	hubWorkClientHolder, err := workclient.NewWorkClientBuilder("hub").
+		WithCloudEventTypes(workclient.ManifestBundleGVR).
 		WithHubKubeConfig(controllerContext.KubeConfig).
 		WithMQTTOptions(o.mqttOptions).
 		NewWorkClientHolder(ctx)

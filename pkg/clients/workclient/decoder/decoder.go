@@ -30,7 +30,7 @@ func (d *ManifestWorkDecoder) WithClusterName(clusterName string) {
 	d.clusterName = clusterName
 }
 
-func (d *ManifestWorkDecoder) DecodeManifest(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestWorkDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
@@ -98,7 +98,7 @@ func (d *ManifestWorkDecoder) DecodeManifest(evt *cloudevents.Event) (*workv1.Ma
 	return work, nil
 }
 
-func (d *ManifestWorkDecoder) DecodeManifestStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestWorkDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)

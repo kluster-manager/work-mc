@@ -19,7 +19,7 @@ import (
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
 	ocmfeature "open-cluster-management.io/api/feature"
 	"open-cluster-management.io/work/pkg/clients/workclient"
-	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
+	"open-cluster-management.io/work/pkg/clients/workclient/protocal/mqtt"
 	"open-cluster-management.io/work/pkg/features"
 	"open-cluster-management.io/work/pkg/helper"
 	"open-cluster-management.io/work/pkg/spoke/auth"
@@ -92,10 +92,12 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 		return err
 	}
 
-	hubWorkClientHolder, err := workclient.NewWorkClientBuilder().
+	// TODO get source id
+	hubWorkClientHolder, err := workclient.NewWorkClientBuilder("hub/spoke-agent").
 		WithHubKubeConfig(hubKubeConfig).
 		WithMQTTOptions(o.mqttOptions).
 		WithClusterName(o.SpokeClusterName).
+		WithCloudEventTypes(workclient.ManifestBundleGVR, workclient.ManifestGVR).
 		NewWorkClientHolder(ctx)
 	if err != nil {
 		return err

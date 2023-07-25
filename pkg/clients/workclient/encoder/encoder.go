@@ -20,7 +20,7 @@ func NewManifestWorkEncoder() *ManifestWorkEncoder {
 	return &ManifestWorkEncoder{}
 }
 
-func (d *ManifestWorkEncoder) EncodeManifest(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
+func (d *ManifestWorkEncoder) EncodeSpec(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String())
 	evt.SetSource(source)
@@ -49,7 +49,7 @@ func (d *ManifestWorkEncoder) EncodeManifest(eventType, source string, work *wor
 	return &evt, nil
 }
 
-func (d *ManifestWorkEncoder) EncodeManifestStatus(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
+func (d *ManifestWorkEncoder) EncodeStatus(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String())
 	evt.SetSource(source)

@@ -12,7 +12,6 @@ import (
 	cloudevents "github.com/cloudevents/sdk-go/v2"
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/spf13/pflag"
-	"open-cluster-management.io/work/pkg/clients/mqclient"
 
 	"k8s.io/klog/v2"
 )
@@ -22,6 +21,12 @@ import (
 // clusters/<cluster-id>/manifestsstatus
 // resync/<cluster-id>/manifests
 // resync/clusters/status
+const (
+	ManifestsTopic             = "clusters/+/manifests"
+	ManifestsStatusTopic       = "clusters/+/manifestsstatus"
+	ResyncManifestsTopic       = "resync/+/manifests"
+	ResyncManifestsStatusTopic = "resync/+/manifestsstatus"
+)
 
 type MQTTClientOptions struct {
 	BrokerHost            string // 127.0.0.1:1883
@@ -109,17 +114,16 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clusterName, clientID s
 	}
 
 	// hub sub topics
-	// clusters/+/manifestsstatus  receive the workload status from spoke
+	// clusters/+/manifestsstatus      receive the workload status from spoke
 	// resync/+/manifests              response to send workload to a specified cluster
-	subTopic := mqclient.ManifestsStatusSource
-	resyncResponseTopic := mqclient.ResyncManifestsSource
+	// spoke sub topics
+	// clusters/cluster1/manifests     receive the workload from hub
+	// resync/clusters/manifestsstatus response to send workload status to hub
+	subTopic := ManifestsStatusTopic
+	resyncResponseTopic := ResyncManifestsTopic
 	if len(clusterName) != 0 {
-		// spoke sub topics
-		// clusters/cluster1/manifests receive the workload from hub
-		// resync/clusters/manifestsstatus response to send workload status to hub
-		subTopic = strings.Replace(mqclient.ManifestsSource, "+", clusterName, -1)
-		resyncResponseTopic = strings.Replace(mqclient.ResyncManifestsStatusSource, "+", "clusters", -1)
-
+		subTopic = strings.Replace(ManifestsTopic, "+", clusterName, -1)
+		resyncResponseTopic = strings.Replace(ResyncManifestsStatusTopic, "+", "clusters", -1)
 	}
 
 	p, err := cemqtt.New(ctx, cc, cp, "", []string{subTopic, resyncResponseTopic}, byte(qos), false)
