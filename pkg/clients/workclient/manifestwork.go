@@ -21,6 +21,7 @@ import (
 	workv1client "open-cluster-management.io/api/client/work/clientset/versioned/typed/work/v1"
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
+	"open-cluster-management.io/work/pkg/clients/workclient/decoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
 	"open-cluster-management.io/work/pkg/clients/workclient/payload"
 	"open-cluster-management.io/work/pkg/clients/workclient/protocal"
@@ -82,7 +83,18 @@ func (mw *CloudEventsManifestWorks) Create(ctx context.Context, manifestWork *wo
 	newObj.UID = types.UID(uid)
 	newObj.ResourceVersion = resourceVersion
 
+	originalEventType := ""
+	annotations := newObj.GetAnnotations()
+	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	}
+
 	for _, gvr := range mw.eventTypes {
+		if originalEventType != "" {
+			if gvr.String() != originalEventType {
+				continue
+			}
+		}
 		eventType := mqclient.CloudEventType{
 			GroupVersionResource: gvr,
 			SubResource:          mqclient.SubResourceSpec,
@@ -115,8 +127,18 @@ func (mw *CloudEventsManifestWorks) Update(ctx context.Context, manifestWork *wo
 			Message: fmt.Sprintf("The manifests are deleted from the cluster %s", mw.namespace),
 		})
 
+		originalEventType := ""
+		annotations := updatedObj.GetAnnotations()
+		if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		}
+
 		for _, gvr := range mw.eventTypes {
-			// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+			if originalEventType != "" {
+				if gvr.String() != originalEventType {
+					continue
+				}
+			}
 			eventType := mqclient.CloudEventType{
 				GroupVersionResource: gvr,
 				SubResource:          mqclient.SubResourceStatus,
@@ -164,8 +186,18 @@ func (mw *CloudEventsManifestWorks) UpdateStatus(ctx context.Context, manifestWo
 		return manifestWork, nil
 	}
 
+	originalEventType := ""
+	annotations := newWork.GetAnnotations()
+	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	}
+
 	for _, gvr := range mw.eventTypes {
-		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		if originalEventType != "" {
+			if gvr.String() != originalEventType {
+				continue
+			}
+		}
 		eventType := mqclient.CloudEventType{
 			GroupVersionResource: gvr,
 			SubResource:          mqclient.SubResourceStatus,
@@ -198,8 +230,18 @@ func (mw *CloudEventsManifestWorks) Delete(ctx context.Context, name string, opt
 	now := metav1.Now()
 	deletedObj.DeletionTimestamp = &now
 
+	originalEventType := ""
+	annotations := deletedObj.GetAnnotations()
+	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	}
+
 	for _, gvr := range mw.eventTypes {
-		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		if originalEventType != "" {
+			if gvr.String() != originalEventType {
+				continue
+			}
+		}
 		eventType := mqclient.CloudEventType{
 			GroupVersionResource: gvr,
 			SubResource:          mqclient.SubResourceSpec,
@@ -309,8 +351,19 @@ func (mw *CloudEventsManifestWorks) Patch(ctx context.Context, name string, pt t
 	}
 
 	patchedManifestWork.ResourceVersion = currentResoureVersion
+
+	originalEventType := ""
+	annotations := patchedManifestWork.GetAnnotations()
+	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	}
+
 	for _, gvr := range mw.eventTypes {
-		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		if originalEventType != "" {
+			if gvr.String() != originalEventType {
+				continue
+			}
+		}
 		eventType := mqclient.CloudEventType{
 			GroupVersionResource: gvr,
 			SubResource:          mqclient.SubResourceSpec,

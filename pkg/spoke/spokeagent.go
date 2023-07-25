@@ -7,13 +7,13 @@ import (
 
 	"github.com/openshift/library-go/pkg/controller/controllercmd"
 	"github.com/spf13/cobra"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	apiextensionsclient "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 
 	workclientset "open-cluster-management.io/api/client/work/clientset/versioned"
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
@@ -92,22 +92,6 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 		return err
 	}
 
-	// TODO get source id
-	hubWorkClientHolder, err := workclient.NewWorkClientBuilder("hub/spoke-agent").
-		WithHubKubeConfig(hubKubeConfig).
-		WithMQTTOptions(o.mqttOptions).
-		WithClusterName(o.SpokeClusterName).
-		WithCloudEventTypes(workclient.ManifestBundleGVR, workclient.ManifestGVR).
-		NewWorkClientHolder(ctx)
-	if err != nil {
-		return err
-	}
-
-	hubWorkClientSet := hubWorkClientHolder.GetWorkClientSet()
-
-	// Only watch the cluster namespace on hub
-	workInformerFactory := workinformers.NewSharedInformerFactoryWithOptions(hubWorkClientSet, 5*time.Minute, workinformers.WithNamespace(o.SpokeClusterName))
-
 	// load spoke client config and create spoke clients,
 	// the work agent may not running in the spoke/managed cluster.
 	spokeRestConfig, err := o.spokeKubeConfig(controllerContext)
@@ -117,6 +101,28 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 
 	spokeRestConfig.QPS = o.QPS
 	spokeRestConfig.Burst = o.Burst
+
+	restMapper, err := apiutil.NewDynamicRESTMapper(spokeRestConfig, apiutil.WithLazyDiscovery)
+	if err != nil {
+		return err
+	}
+
+	// TODO get source id
+	hubWorkClientHolder, err := workclient.NewWorkClientBuilder("hub/spoke-agent").
+		WithHubKubeConfig(hubKubeConfig).
+		WithMQTTOptions(o.mqttOptions).
+		WithClusterName(o.SpokeClusterName).
+		WithCloudEventTypes(workclient.ManifestBundleGVR, workclient.ManifestGVR).
+		WithRestMapper(restMapper).
+		NewWorkClientHolder(ctx)
+	if err != nil {
+		return err
+	}
+
+	hubWorkClientSet := hubWorkClientHolder.GetWorkClientSet()
+
+	// Only watch the cluster namespace on hub
+	workInformerFactory := workinformers.NewSharedInformerFactoryWithOptions(hubWorkClientSet, 5*time.Minute, workinformers.WithNamespace(o.SpokeClusterName))
 
 	spokeDynamicClient, err := dynamic.NewForConfig(spokeRestConfig)
 	if err != nil {
@@ -134,11 +140,6 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 	}
 
 	spokeWorkClient, err := workclientset.NewForConfig(spokeRestConfig)
-	if err != nil {
-		return err
-	}
-
-	restMapper, err := apiutil.NewDynamicRESTMapper(spokeRestConfig, apiutil.WithLazyDiscovery)
 	if err != nil {
 		return err
 	}
