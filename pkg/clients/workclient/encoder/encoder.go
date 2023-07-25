@@ -15,15 +15,15 @@ import (
 	"open-cluster-management.io/work/pkg/clients/workclient/payload"
 )
 
-type ManifestWorkEncoder struct{}
+type ManifestBundleEncoder struct{}
 
-var _ mqclient.Encoder[*workv1.ManifestWork] = &ManifestWorkEncoder{}
+var _ mqclient.Encoder[*workv1.ManifestWork] = &ManifestBundleEncoder{}
 
-func NewManifestWorkEncoder() *ManifestWorkEncoder {
-	return &ManifestWorkEncoder{}
+func NewManifestBundleEncoder() *ManifestBundleEncoder {
+	return &ManifestBundleEncoder{}
 }
 
-func (d *ManifestWorkEncoder) EncodeSpec(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
+func (d *ManifestBundleEncoder) EncodeSpec(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String())
 	evt.SetSource(source)
@@ -52,7 +52,7 @@ func (d *ManifestWorkEncoder) EncodeSpec(eventType, source string, work *workv1.
 	return &evt, nil
 }
 
-func (d *ManifestWorkEncoder) EncodeStatus(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
+func (d *ManifestBundleEncoder) EncodeStatus(eventType, source string, work *workv1.ManifestWork) (*cloudevents.Event, error) {
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String())
 	evt.SetSource(source)

@@ -22,22 +22,22 @@ import (
 
 const WorkOriginalEventTypeAnnotationKey = "io.open-cluster-management.work/work-cloud-event-type"
 
-type ManifestWorkDecoder struct {
+type ManifestBundleDecoder struct {
 	clusterName string
 	restMapper  meta.RESTMapper
 }
 
-var _ mqclient.Decoder[*workv1.ManifestWork] = &ManifestWorkDecoder{}
+var _ mqclient.Decoder[*workv1.ManifestWork] = &ManifestBundleDecoder{}
 
-func NewManifestWorkDecoder(restMapper meta.RESTMapper) *ManifestWorkDecoder {
-	return &ManifestWorkDecoder{restMapper: restMapper}
+func NewManifestBundleDecoder(restMapper meta.RESTMapper) *ManifestBundleDecoder {
+	return &ManifestBundleDecoder{restMapper: restMapper}
 }
 
-func (d *ManifestWorkDecoder) WithClusterName(clusterName string) {
+func (d *ManifestBundleDecoder) WithClusterName(clusterName string) {
 	d.clusterName = clusterName
 }
 
-func (d *ManifestWorkDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
@@ -121,7 +121,7 @@ func (d *ManifestWorkDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.Manife
 	return work, nil
 }
 
-func (d *ManifestWorkDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
+func (d *ManifestBundleDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
 	resourceID, err := evt.Context.GetExtension("resourceID")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
@@ -176,7 +176,7 @@ type ManifestDecoder struct {
 	restMapper  meta.RESTMapper
 }
 
-var _ mqclient.Decoder[*workv1.ManifestWork] = &ManifestWorkDecoder{}
+var _ mqclient.Decoder[*workv1.ManifestWork] = &ManifestDecoder{}
 
 func NewManifestDecoder(restMapper meta.RESTMapper) *ManifestDecoder {
 	return &ManifestDecoder{restMapper: restMapper}

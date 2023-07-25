@@ -121,9 +121,9 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		for _, gvr := range b.eventTypes {
 			if gvr == ManifestBundleGVR {
-				decoder := decoder.NewManifestWorkDecoder(b.restMapper)
+				decoder := decoder.NewManifestBundleDecoder(b.restMapper)
 				decoder.WithClusterName(b.clusterName)
-				encoder := encoder.NewManifestWorkEncoder()
+				encoder := encoder.NewManifestBundleEncoder()
 
 				mqClient.WithEventDataHandler(gvr, encoder, decoder)
 			}
