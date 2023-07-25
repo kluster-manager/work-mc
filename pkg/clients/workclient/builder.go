@@ -13,10 +13,23 @@ import (
 	"open-cluster-management.io/work/pkg/clients/workclient/decoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/encoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
-	"open-cluster-management.io/work/pkg/clients/workclient/mqtt"
+	"open-cluster-management.io/work/pkg/clients/workclient/protocal/mqtt"
 	"open-cluster-management.io/work/pkg/clients/workclient/receiver"
 	"open-cluster-management.io/work/pkg/clients/workclient/statushash"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
+)
+
+var (
+	ManifestBundleGVR = mqclient.GroupVersionResource{
+		Group:    "io.open-cluster-management.works",
+		Version:  "v1alpha1",
+		Resource: "manifestbundle",
+	}
+	ManifestGVR = mqclient.GroupVersionResource{
+		Group:    "io.open-cluster-management.works",
+		Version:  "v1alpha1",
+		Resource: "manifest",
+	}
 )
 
 type WorkClientHolder struct {
@@ -34,17 +47,26 @@ func (c *WorkClientHolder) SetStore(store cache.Store) {
 }
 
 type WorkClientBuilder struct {
-	clusterName   string
 	hubKubeconfig *rest.Config
 	mqttOptions   *mqtt.MQTTClientOptions
+	eventTypes    []mqclient.GroupVersionResource
+	source        string
+	clusterName   string
 }
 
-func NewWorkClientBuilder() *WorkClientBuilder {
-	return &WorkClientBuilder{}
+func NewWorkClientBuilder(source string) *WorkClientBuilder {
+	return &WorkClientBuilder{
+		source: source,
+	}
 }
 
 func (b *WorkClientBuilder) WithClusterName(clusterName string) *WorkClientBuilder {
 	b.clusterName = clusterName
+	return b
+}
+
+func (b *WorkClientBuilder) WithCloudEventTypes(eventTypes ...mqclient.GroupVersionResource) *WorkClientBuilder {
+	b.eventTypes = eventTypes
 	return b
 }
 
@@ -79,22 +101,32 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 			return nil, err
 		}
 
-		decoder := decoder.NewManifestWorkDecoder()
-		decoder.WithClusterName(b.clusterName)
-
-		encoder := encoder.NewManifestWorkEncoder()
 		hashGetter := statushash.NewManifestWorkStatusHashGetter()
 
 		mqClient := mqclient.NewMessageQueueClient[*workv1.ManifestWork](
+			b.source,
 			subClient, pubClient,
 			lister,
-			decoder,
-			encoder,
 			hashGetter,
 		)
+		mqClient.WithClusterName(b.clusterName)
+
+		for _, gvr := range b.eventTypes {
+			if gvr == ManifestBundleGVR {
+				decoder := decoder.NewManifestWorkDecoder()
+				decoder.WithClusterName(b.clusterName)
+				encoder := encoder.NewManifestWorkEncoder()
+
+				mqClient.WithEventDataHandler(gvr, encoder, decoder)
+			}
+
+			// TODO ManifestGVR
+		}
+
 		watcher := watcher.NewManifestWorkWatcher()
 
-		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, lister, watcher)
+		ctxGetter := mqtt.NewMQTTContextGetter()
+		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes)
 		workClientSet.workV1 = &workV1Client{cloudEventsManifestWorks: manifestWorkClient}
 		receiver := receiver.NewManifestWorkReceiver(mqClient, watcher, lister)
 

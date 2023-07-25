@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	jsonpatch "github.com/evanphx/json-patch"
 	"github.com/google/uuid"
@@ -24,36 +23,36 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
 	"open-cluster-management.io/work/pkg/clients/workclient/payload"
+	"open-cluster-management.io/work/pkg/clients/workclient/protocal"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
-)
-
-const (
-	createRequest       = "io.open-cluster-management.v1.manifestwork.create_request"
-	deleteRequest       = "io.open-cluster-management.v1.manifestwork.delete_request"
-	specUpdateRequest   = "io.open-cluster-management.v1.manifestwork.update_request"
-	statusUpdateRequest = "io.open-cluster-management.v1.manifestwork.status.update_request"
 )
 
 var manifestWorkGR = schema.GroupResource{Group: workv1.GroupName, Resource: "manifestworks"}
 
-// pub topics
-// hub:   clusters/+/manifests send the workload to a specified cluster
-// spoke: clusters/cluster1/status  send the workload status to a specified cluster
-
 type CloudEventsManifestWorks struct {
-	mqClient  mqclient.MessageQueueInterface[*workv1.ManifestWork]
-	lister    *lister.ManifestWorkLister
-	watcher   *watcher.ManifestWorkWatcher
-	namespace string
+	mqClient      mqclient.MessageQueueInterface[*workv1.ManifestWork]
+	contextGetter protocal.ContextGetter
+	lister        *lister.ManifestWorkLister
+	watcher       *watcher.ManifestWorkWatcher
+	eventTypes    []mqclient.GroupVersionResource
+	namespace     string
 }
 
 var _ workv1client.ManifestWorkInterface = &CloudEventsManifestWorks{}
 
-func NewCloudEventsManifestWorks(mqClient mqclient.MessageQueueInterface[*workv1.ManifestWork], lister *lister.ManifestWorkLister, watcher *watcher.ManifestWorkWatcher) *CloudEventsManifestWorks {
+func NewCloudEventsManifestWorks(
+	mqClient mqclient.MessageQueueInterface[*workv1.ManifestWork],
+	contextGetter protocal.ContextGetter,
+	lister *lister.ManifestWorkLister,
+	watcher *watcher.ManifestWorkWatcher,
+	supportedTypes []mqclient.GroupVersionResource,
+) *CloudEventsManifestWorks {
 	return &CloudEventsManifestWorks{
-		mqClient: mqClient,
-		lister:   lister,
-		watcher:  watcher,
+		mqClient:      mqClient,
+		contextGetter: contextGetter,
+		lister:        lister,
+		watcher:       watcher,
+		eventTypes:    supportedTypes,
 	}
 }
 
@@ -83,9 +82,16 @@ func (mw *CloudEventsManifestWorks) Create(ctx context.Context, manifestWork *wo
 	newObj.UID = types.UID(uid)
 	newObj.ResourceVersion = resourceVersion
 
-	source := strings.Replace(mqclient.ManifestsSource, "+", mw.namespace, -1)
-	if err := mw.mqClient.Publish(ctx, createRequest, source, newObj); err != nil {
-		return nil, err
+	for _, gvr := range mw.eventTypes {
+		eventType := mqclient.CloudEventType{
+			GroupVersionResource: gvr,
+			SubResource:          mqclient.SubResourceSpec,
+			Action:               mqclient.CreateRequestAction,
+		}
+
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, newObj); err != nil {
+			return nil, err
+		}
 	}
 
 	klog.Infof("Creating manifest work %v", newObj.ObjectMeta)
@@ -109,9 +115,17 @@ func (mw *CloudEventsManifestWorks) Update(ctx context.Context, manifestWork *wo
 			Message: fmt.Sprintf("The manifests are deleted from the cluster %s", mw.namespace),
 		})
 
-		source := strings.Replace(mqclient.ManifestsStatusSource, "+", mw.namespace, -1)
-		if err := mw.mqClient.Publish(ctx, deleteRequest, source, updatedObj); err != nil {
-			return nil, err
+		for _, gvr := range mw.eventTypes {
+			// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+			eventType := mqclient.CloudEventType{
+				GroupVersionResource: gvr,
+				SubResource:          mqclient.SubResourceStatus,
+				Action:               mqclient.UpdateRequestAction,
+			}
+
+			if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, updatedObj); err != nil {
+				return nil, err
+			}
 		}
 
 		klog.Infof("Deleting manifest work, %+v", updatedObj.ObjectMeta)
@@ -150,9 +164,17 @@ func (mw *CloudEventsManifestWorks) UpdateStatus(ctx context.Context, manifestWo
 		return manifestWork, nil
 	}
 
-	source := strings.Replace(mqclient.ManifestsStatusSource, "+", mw.namespace, -1)
-	if err := mw.mqClient.Publish(ctx, statusUpdateRequest, source, newWork); err != nil {
-		return nil, err
+	for _, gvr := range mw.eventTypes {
+		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		eventType := mqclient.CloudEventType{
+			GroupVersionResource: gvr,
+			SubResource:          mqclient.SubResourceStatus,
+			Action:               mqclient.UpdateRequestAction,
+		}
+
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, newWork); err != nil {
+			return nil, err
+		}
 	}
 
 	klog.Infof("Updating manifest work status, %v", newWork.ObjectMeta)
@@ -176,9 +198,17 @@ func (mw *CloudEventsManifestWorks) Delete(ctx context.Context, name string, opt
 	now := metav1.Now()
 	deletedObj.DeletionTimestamp = &now
 
-	source := strings.Replace(mqclient.ManifestsSource, "+", mw.namespace, -1)
-	if err := mw.mqClient.Publish(ctx, deleteRequest, source, deletedObj); err != nil {
-		return err
+	for _, gvr := range mw.eventTypes {
+		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		eventType := mqclient.CloudEventType{
+			GroupVersionResource: gvr,
+			SubResource:          mqclient.SubResourceSpec,
+			Action:               mqclient.UpdateRequestAction,
+		}
+
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, deletedObj); err != nil {
+			return err
+		}
 	}
 
 	return nil
@@ -206,16 +236,21 @@ func (mw *CloudEventsManifestWorks) Get(ctx context.Context, name string, opts m
 func (mw *CloudEventsManifestWorks) List(ctx context.Context, opts metav1.ListOptions) (*workv1.ManifestWorkList, error) {
 	klog.Infof("Listing manifest work")
 	// send resync request here
-	if len(mw.namespace) == 0 {
-		// hub publishes resync/clusters/manifestsstatus request to get workload status from all clusters
-		source := strings.Replace(mqclient.ResyncManifestsStatusSource, "+", "clusters", -1)
-		mw.mqClient.Resync(ctx, source)
-		return &workv1.ManifestWorkList{}, nil
-	}
+	for _, gvr := range mw.eventTypes {
+		eventType := mqclient.CloudEventType{
+			GroupVersionResource: gvr,
+			Action:               mqclient.ResyncRequestAction,
+		}
 
-	// spoke publishes resync/cluster1/manifests request to get workload from a specified cluster
-	source := strings.Replace(mqclient.ResyncManifestsSource, "+", mw.namespace, -1)
-	mw.mqClient.Resync(ctx, source)
+		if len(mw.namespace) == 0 {
+			eventType.SubResource = mqclient.SubResourceStatus
+			mw.mqClient.Resync(mw.contextGetter.Context(ctx, "clusters", eventType), eventType)
+			continue
+		}
+
+		eventType.SubResource = mqclient.SubResourceSpec
+		mw.mqClient.Resync(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType)
+	}
 	return &workv1.ManifestWorkList{}, nil
 }
 
@@ -274,9 +309,16 @@ func (mw *CloudEventsManifestWorks) Patch(ctx context.Context, name string, pt t
 	}
 
 	patchedManifestWork.ResourceVersion = currentResoureVersion
-	source := strings.Replace(mqclient.ManifestsSource, "+", mw.namespace, -1)
-	if err := mw.mqClient.Publish(ctx, specUpdateRequest, source, patchedManifestWork); err != nil {
-		return nil, err
+	for _, gvr := range mw.eventTypes {
+		// TODO if the gvr can be found from annotaion, then only handle the annotaion gvr
+		eventType := mqclient.CloudEventType{
+			GroupVersionResource: gvr,
+			SubResource:          mqclient.SubResourceSpec,
+			Action:               mqclient.UpdateRequestAction,
+		}
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, patchedManifestWork); err != nil {
+			return nil, err
+		}
 	}
 
 	klog.Infof("Patching manifest work %v", patchedManifestWork.ObjectMeta)
