@@ -164,12 +164,6 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 			return
 		}
 
-		decoder, ok := c.decoders[eventType.GroupVersionResource]
-		if !ok {
-			klog.Warningf("failed to find the decoder for event type %s, skip", eventType)
-			return
-		}
-
 		if eventType.Action == ResyncRequestAction {
 			switch eventType.SubResource {
 			case SubResourceSpec:
@@ -184,6 +178,12 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 				klog.Errorf("unsupported event type %s", eventType)
 			}
 
+			return
+		}
+
+		decoder, ok := c.decoders[eventType.GroupVersionResource]
+		if !ok {
+			klog.Warningf("failed to find the decoder for event type %s, skip", eventType)
 			return
 		}
 
