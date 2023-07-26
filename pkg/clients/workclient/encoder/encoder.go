@@ -90,14 +90,6 @@ func (d *ManifestEncoder) EncodeSpec(eventType, source string, work *workv1.Mani
 	evt.SetType(eventType)
 	evt.SetTime(time.Now())
 	evt.SetDataContentType("application/json")
-	evt.SetExtension("resourceID", string(work.UID))
-	evt.SetExtension("resourceVersion", work.ResourceVersion)
-
-	evt.SetID(uuid.New().String())
-	evt.SetSource(source)
-	evt.SetType(eventType)
-	evt.SetTime(time.Now())
-	evt.SetDataContentType("application/json")
 
 	evt.SetExtension("resourceID", string(work.UID))
 	evt.SetExtension("resourceVersion", work.ResourceVersion)
