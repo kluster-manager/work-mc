@@ -18,6 +18,8 @@ const (
 	Deleted        EventType = "DELETED"
 )
 
+type ResourceHandler[T ManifestObject] func(evnet EventType, resource T) error
+
 type ManifestObject interface {
 	GetUID() types.UID
 	GetResourceVersion() string
@@ -51,6 +53,5 @@ type StatusHashGetter[T ManifestObject] interface {
 type MessageQueueInterface[T ManifestObject] interface {
 	Resync(ctx context.Context, eventType CloudEventType) error
 	Publish(ctx context.Context, eventType CloudEventType, obj T) error
-	Subscribe(ctx context.Context) error
-	SubscriptionResultChan() <-chan Event[T]
+	Subscribe(ctx context.Context, handlers ...ResourceHandler[T]) error
 }
