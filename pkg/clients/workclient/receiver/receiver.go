@@ -15,7 +15,7 @@ import (
 	"open-cluster-management.io/work/pkg/spoke/controllers"
 )
 
-// TODO use manifestwork insted of wathcer and lister
+// TODO use manifestwork client insted of wathcer and lister
 func NewManifestWorkHandler(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister) mqclient.ResourceHandler[*workv1.ManifestWork] {
 	return func(eventType mqclient.EventType, work *workv1.ManifestWork) error {
 		switch eventType {
