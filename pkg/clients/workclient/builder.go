@@ -121,18 +121,14 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		for _, gvr := range b.eventTypes {
 			if gvr == ManifestBundleGVR {
-				decoder := decoder.NewManifestBundleDecoder(b.restMapper)
-				decoder.WithClusterName(b.clusterName)
+				decoder := decoder.NewManifestBundleDecoder(b.restMapper).WithClusterName(b.clusterName)
 				encoder := encoder.NewManifestBundleEncoder()
-
 				mqClient.WithEventDataHandler(gvr, encoder, decoder)
 			}
 
 			if gvr == ManifestGVR {
-				decoder := decoder.NewManifestDecoder(b.restMapper)
-				decoder.WithClusterName(b.clusterName)
+				decoder := decoder.NewManifestDecoder(b.restMapper).WithClusterName(b.clusterName)
 				encoder := encoder.NewManifestEncoder()
-
 				mqClient.WithEventDataHandler(gvr, encoder, decoder)
 			}
 		}
