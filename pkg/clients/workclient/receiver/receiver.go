@@ -16,7 +16,7 @@ import (
 )
 
 // TODO use manifestwork insted of wathcer and lister
-func NewNewManifestWorkHandler(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister) mqclient.ResourceHandler[*workv1.ManifestWork] {
+func NewManifestWorkHandler(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister) mqclient.ResourceHandler[*workv1.ManifestWork] {
 	return func(eventType mqclient.EventType, work *workv1.ManifestWork) error {
 		switch eventType {
 		case mqclient.Added:

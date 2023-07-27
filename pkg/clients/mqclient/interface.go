@@ -54,5 +54,4 @@ type MessageQueueInterface[T ManifestObject] interface {
 	Resync(ctx context.Context, eventType CloudEventType) error
 	Publish(ctx context.Context, eventType CloudEventType, obj T) error
 	Subscribe(ctx context.Context, handlers ...ResourceHandler[T]) error
-	//SubscriptionResultChan() <-chan Event[T]
 }
