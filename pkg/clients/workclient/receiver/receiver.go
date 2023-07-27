@@ -15,47 +15,32 @@ import (
 	"open-cluster-management.io/work/pkg/spoke/controllers"
 )
 
-type ManifestWorkReceiver struct {
-	mqClient mqclient.MessageQueueInterface[*workv1.ManifestWork]
-	watcher  *watcher.ManifestWorkWatcher
-	lister   *lister.ManifestWorkLister
-}
-
-func NewManifestWorkReceiver(mqClient mqclient.MessageQueueInterface[*workv1.ManifestWork],
-	watcher *watcher.ManifestWorkWatcher,
-	lister *lister.ManifestWorkLister) *ManifestWorkReceiver {
-	return &ManifestWorkReceiver{
-		mqClient: mqClient,
-		watcher:  watcher,
-		lister:   lister,
-	}
-}
-
-func (r *ManifestWorkReceiver) Start() {
-	for evt := range r.mqClient.SubscriptionResultChan() {
-		eventType := evt.Type
+// TODO use manifestwork insted of wathcer and lister
+func NewNewManifestWorkHandler(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister) mqclient.ResourceHandler[*workv1.ManifestWork] {
+	return func(eventType mqclient.EventType, work *workv1.ManifestWork) error {
 		switch eventType {
 		case mqclient.Added:
-			r.createManifestWork(evt.Object)
+			createManifestWork(watcher, work)
 		case mqclient.Modified:
-			r.updateManifestWork(evt.Object)
+			updateManifestWork(watcher, lister, work)
 		case mqclient.StatusModified:
-			r.updateManifestWorkStatus(evt.Object)
+			updateManifestWorkStatus(watcher, lister, work)
 		case mqclient.Deleted:
-			r.deleteManifestWork(evt.Object)
+			deleteManifestWork(watcher, lister, work)
 		default:
 			klog.Warningf("unsupported evnet type %s", eventType)
 		}
+		return nil
 	}
 }
 
-func (r *ManifestWorkReceiver) createManifestWork(work *workv1.ManifestWork) {
+func createManifestWork(watcher *watcher.ManifestWorkWatcher, work *workv1.ManifestWork) {
 	work.CreationTimestamp = metav1.Now()
-	r.watcher.Receive(watch.Event{Type: watch.Added, Object: work})
+	watcher.Receive(watch.Event{Type: watch.Added, Object: work})
 }
 
-func (r *ManifestWorkReceiver) updateManifestWork(work *workv1.ManifestWork) {
-	lastWork := r.lister.GetWork(work.UID)
+func updateManifestWork(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister, work *workv1.ManifestWork) {
+	lastWork := lister.GetWork(work.UID)
 	if lastWork == nil {
 		return
 	}
@@ -73,11 +58,11 @@ func (r *ManifestWorkReceiver) updateManifestWork(work *workv1.ManifestWork) {
 	work.CreationTimestamp = lastWork.CreationTimestamp
 	work.Status = lastWork.Status
 
-	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
+	watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
 }
 
-func (r *ManifestWorkReceiver) updateManifestWorkStatus(work *workv1.ManifestWork) {
-	lastWork := r.lister.GetWork(work.UID)
+func updateManifestWorkStatus(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister, work *workv1.ManifestWork) {
+	lastWork := lister.GetWork(work.UID)
 	if lastWork == nil {
 		return
 	}
@@ -103,17 +88,17 @@ func (r *ManifestWorkReceiver) updateManifestWorkStatus(work *workv1.ManifestWor
 
 	if meta.IsStatusConditionTrue(work.Status.Conditions, payload.ManifestDeleted) {
 		work.Finalizers = []string{}
-		r.watcher.Receive(watch.Event{Type: watch.Deleted, Object: work})
+		watcher.Receive(watch.Event{Type: watch.Deleted, Object: work})
 		return
 	}
 
 	// the work is handled by agent, we make sure the fainlizer here
 	work.Finalizers = []string{controllers.ManifestWorkFinalizer}
-	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
+	watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
 }
 
-func (r *ManifestWorkReceiver) deleteManifestWork(work *workv1.ManifestWork) {
-	lastWork := r.lister.GetWork(work.UID)
+func deleteManifestWork(watcher *watcher.ManifestWorkWatcher, lister *lister.ManifestWorkLister, work *workv1.ManifestWork) {
+	lastWork := lister.GetWork(work.UID)
 	if lastWork == nil {
 		return
 	}
@@ -126,5 +111,5 @@ func (r *ManifestWorkReceiver) deleteManifestWork(work *workv1.ManifestWork) {
 	work.Spec = lastWork.Spec
 	work.Status = lastWork.Status
 
-	r.watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
+	watcher.Receive(watch.Event{Type: watch.Modified, Object: work})
 }

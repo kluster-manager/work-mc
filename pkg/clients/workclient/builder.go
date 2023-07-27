@@ -142,16 +142,14 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 		ctxGetter := mqtt.NewMQTTContextGetter()
 		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes)
 		workClientSet.workV1 = &workV1Client{cloudEventsManifestWorks: manifestWorkClient}
-		receiver := receiver.NewManifestWorkReceiver(mqClient, watcher, lister)
 
 		go func() {
-			if err := mqClient.Subscribe(ctx); err != nil {
+			if err := mqClient.Subscribe(ctx, receiver.NewNewManifestWorkHandler(watcher, lister)); err != nil {
 				//TODO retry to connect the broker and send resync request
 				klog.Errorf("failed to subscribe to %s, %v", b.mqttOptions.BrokerHost, err)
 			}
 		}()
 
-		go receiver.Start()
 	}
 
 	return &WorkClientHolder{

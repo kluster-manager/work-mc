@@ -26,7 +26,6 @@ type MessageQueueClient[T ManifestObject] struct {
 	decoders         map[GroupVersionResource]Decoder[T]
 	encoders         map[GroupVersionResource]Encoder[T]
 	statusHashGetter StatusHashGetter[T]
-	result           chan Event[T]
 	source           string
 	clusterName      string
 }
@@ -44,7 +43,6 @@ func NewMessageQueueClient[T ManifestObject](
 		decoders:         make(map[GroupVersionResource]Decoder[T]),
 		encoders:         make(map[GroupVersionResource]Encoder[T]),
 		statusHashGetter: statusHashGetter,
-		result:           make(chan Event[T]),
 		source:           source,
 	}
 }
@@ -155,7 +153,7 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEven
 	return nil
 }
 
-func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
+func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...ResourceHandler[T]) error {
 	if err := c.subClient.StartReceiver(ctx, func(ctx context.Context, evt cloudevents.Event) {
 		klog.Infof("Received event:\n%s", evt)
 		eventType, err := ParseCloudEventType(evt.Type())
@@ -196,7 +194,9 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 			}
 
 			if event := c.generateManifestEvent(obj); event != nil {
-				c.result <- *event
+				for _, handler := range handlers {
+					handler(event.Type, event.Object)
+				}
 			}
 		case SubResourceStatus:
 			obj, err := decoder.DecodeStatus(&evt)
@@ -206,7 +206,9 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 			}
 
 			if event := c.generateManifestStatusEvent(obj); event != nil {
-				c.result <- *event
+				for _, handler := range handlers {
+					handler(event.Type, event.Object)
+				}
 			}
 		default:
 			klog.Errorf("unsupported event type %s", eventType)
@@ -216,10 +218,6 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context) error {
 	}
 
 	return nil
-}
-
-func (c *MessageQueueClient[T]) SubscriptionResultChan() <-chan Event[T] {
-	return c.result
 }
 
 // hub responses spoke resync request
