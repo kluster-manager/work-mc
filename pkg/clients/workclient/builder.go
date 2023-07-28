@@ -2,6 +2,7 @@ package workclient
 
 import (
 	"context"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/rest"
@@ -52,19 +53,27 @@ type WorkClientBuilder struct {
 	mqttOptions   *mqtt.MQTTClientOptions
 	eventTypes    []mqclient.GroupVersionResource
 	source        string
+	hubHash       string
 	clusterName   string
 	restMapper    meta.RESTMapper
 }
 
-func NewWorkClientBuilder(source string) *WorkClientBuilder {
-	return &WorkClientBuilder{
-		source: source,
-	}
+func NewWorkClientBuilder() *WorkClientBuilder {
+	return &WorkClientBuilder{}
+}
+
+func (b *WorkClientBuilder) WithSource(source string) *WorkClientBuilder {
+	b.source = source
+	return b
+}
+
+func (b *WorkClientBuilder) WithHubHash(hubHash string) *WorkClientBuilder {
+	b.hubHash = hubHash
+	return b
 }
 
 func (b *WorkClientBuilder) WithClusterName(clusterName string) *WorkClientBuilder {
 	b.clusterName = clusterName
-	b.mqttOptions.SetClusterName(clusterName)
 	return b
 }
 
@@ -104,7 +113,13 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 	// override the workv1 client with cloud event MQTT client
 	if b.mqttOptions != nil && b.mqttOptions.BrokerHost != "" {
-		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, b.source)
+		isAgent := false
+		clientID := fmt.Sprintf("%s-%s", b.hubHash, b.source)
+		if b.clusterName != "" {
+			isAgent = true
+			clientID = fmt.Sprintf("%s-%s", b.clusterName, b.source)
+		}
+		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, clientID, isAgent)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +127,7 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 		hashGetter := statushash.NewManifestWorkStatusHashGetter()
 
 		mqClient := mqclient.NewMessageQueueClient[*workv1.ManifestWork](
-			b.source,
+			clientID,
 			subClient,
 			pubClient,
 			lister,
@@ -136,7 +151,7 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		watcher := watcher.NewManifestWorkWatcher()
 
-		ctxGetter := mqtt.NewMQTTContextGetter()
+		ctxGetter := mqtt.NewMQTTContextGetter(clientID)
 		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes)
 		workClientSet.workV1 = &workV1Client{cloudEventsManifestWorks: manifestWorkClient}
 

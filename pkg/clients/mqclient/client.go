@@ -17,7 +17,10 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-const resyncRespTopicKey = "resyncRespTopic"
+const (
+	resyncResTopicKey   = "resyncrestopic"
+	clusterNameEventKey = "clustername"
+)
 
 type MessageQueueClient[T ManifestObject] struct {
 	subClient        cloudevents.Client
@@ -26,12 +29,12 @@ type MessageQueueClient[T ManifestObject] struct {
 	decoders         map[GroupVersionResource]Decoder[T]
 	encoders         map[GroupVersionResource]Encoder[T]
 	statusHashGetter StatusHashGetter[T]
-	source           string
+	clientID         string
 	clusterName      string
 }
 
 func NewMessageQueueClient[T ManifestObject](
-	source string,
+	clientID string,
 	subClient, pubClinet cloudevents.Client,
 	lister Lister[T],
 	statusHashGetter StatusHashGetter[T],
@@ -43,7 +46,7 @@ func NewMessageQueueClient[T ManifestObject](
 		decoders:         make(map[GroupVersionResource]Decoder[T]),
 		encoders:         make(map[GroupVersionResource]Encoder[T]),
 		statusHashGetter: statusHashGetter,
-		source:           source,
+		clientID:         clientID,
 	}
 }
 
@@ -59,7 +62,7 @@ func (c *MessageQueueClient[T]) WithClusterName(clusterName string) {
 func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEventType) error {
 	evt := cloudevents.NewEvent()
 	evt.SetID(uuid.New().String()) // TODO do we need to set id, time and data content type??
-	evt.SetSource(c.source)
+	evt.SetSource(c.clientID)
 	evt.SetType(eventType.String())
 	evt.SetTime(time.Now())
 
@@ -67,12 +70,11 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 	case SubResourceSpec:
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
-			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("clusters/%s/manifests", c.clusterName))
+			evt.SetExtension(resyncResTopicKey, fmt.Sprintf("sources/+/clusters/%s/manifests", c.clientID))
 		}
+		evt.SetExtension(clusterNameEventKey, c.clusterName)
 
-		evt.SetExtension("clusterName", c.clusterName)
-
-		objs, err := c.lister.List(c.source, c.clusterName)
+		objs, err := c.lister.List(c.clientID, c.clusterName)
 		if err != nil {
 			return err
 		}
@@ -96,11 +98,10 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 	case SubResourceStatus:
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
-			evt.SetExtension(resyncRespTopicKey, "clusters/+/manifestsstatus")
+			evt.SetExtension(resyncResTopicKey, fmt.Sprintf("sources/%s/clusters/+/manifestsstatus", c.clientID))
 		}
 
-		// TODO list objets from all clusters
-		objs, err := c.lister.List(c.source, "")
+		objs, err := c.lister.List(c.clientID, c.clusterName)
 		if err != nil {
 			return err
 		}
@@ -143,12 +144,12 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEven
 	var err error
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		evt, err = encoder.EncodeSpec(eventType.String(), c.source, obj)
+		evt, err = encoder.EncodeSpec(eventType.String(), c.clientID, obj)
 		if err != nil {
 			return err
 		}
 	case SubResourceStatus:
-		evt, err = encoder.EncodeStatus(eventType.String(), c.source, obj)
+		evt, err = encoder.EncodeStatus(eventType.String(), c.clientID, obj)
 		if err != nil {
 			return err
 		}
@@ -316,7 +317,7 @@ func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersi
 		Action:               ResyncResponseAction,
 	}
 
-	objs, err := c.lister.List(c.source, c.clusterName)
+	objs, err := c.lister.List(c.clientID, c.clusterName)
 	if err != nil {
 		return err
 	}
@@ -401,18 +402,23 @@ func (c *MessageQueueClient[T]) generateStatusEvent(source, clusterName string, 
 	return &Event[T]{Type: StatusModified, Object: obj}, nil
 }
 
-// TODO support more protocals
+// TODO support more protocols
 func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cloudevents.Event) context.Context {
-	resyncRespTopic, err := evt.Context.GetExtension(resyncRespTopicKey)
+	resyncRespTopic, err := evt.Context.GetExtension(resyncResTopicKey)
 	if err != nil {
 		klog.Infof("the %s is not found, %v", err)
 		return ctx
 	}
 
-	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
+	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clientID, -1))
 }
 
-func (c *MessageQueueClient[T]) getObj(resourceID string, objs []T) (obj T, exists bool) {
+func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool, err error) {
+	objs, err := c.lister.List(c.clientID, c.clusterName)
+	if err != nil {
+		return obj, false, err
+	}
+
 	for _, obj := range objs {
 		if string(obj.GetUID()) == resourceID {
 			return obj, true

@@ -84,9 +84,15 @@ func (mw *CloudEventsManifestWorks) Create(ctx context.Context, manifestWork *wo
 	newObj.ResourceVersion = resourceVersion
 
 	originalEventType := ""
+	originalEventSource := ""
 	annotations := newObj.GetAnnotations()
-	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
-		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	if annotations != nil {
+		if annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		}
+		if annotations[decoder.WorkOriginalEventSourceAnnotationKey] != "" {
+			originalEventSource = annotations[decoder.WorkOriginalEventSourceAnnotationKey]
+		}
 	}
 
 	for _, gvr := range mw.eventTypes {
@@ -101,7 +107,7 @@ func (mw *CloudEventsManifestWorks) Create(ctx context.Context, manifestWork *wo
 			Action:               mqclient.CreateRequestAction,
 		}
 
-		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, newObj); err != nil {
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, originalEventSource, eventType), eventType, newObj); err != nil {
 			return nil, err
 		}
 	}
@@ -128,9 +134,15 @@ func (mw *CloudEventsManifestWorks) Update(ctx context.Context, manifestWork *wo
 		})
 
 		originalEventType := ""
+		originalEventSource := ""
 		annotations := updatedObj.GetAnnotations()
-		if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
-			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		if annotations != nil {
+			if annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+				originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+			}
+			if annotations[decoder.WorkOriginalEventSourceAnnotationKey] != "" {
+				originalEventSource = annotations[decoder.WorkOriginalEventSourceAnnotationKey]
+			}
 		}
 
 		for _, gvr := range mw.eventTypes {
@@ -142,10 +154,10 @@ func (mw *CloudEventsManifestWorks) Update(ctx context.Context, manifestWork *wo
 			eventType := mqclient.CloudEventType{
 				GroupVersionResource: gvr,
 				SubResource:          mqclient.SubResourceStatus,
-				Action:               mqclient.UpdateRequestAction,
+				Action:               mqclient.DeleteRequestAction,
 			}
 
-			if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, updatedObj); err != nil {
+			if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, originalEventSource, eventType), eventType, updatedObj); err != nil {
 				return nil, err
 			}
 		}
@@ -187,9 +199,15 @@ func (mw *CloudEventsManifestWorks) UpdateStatus(ctx context.Context, manifestWo
 	}
 
 	originalEventType := ""
+	originalEventSource := ""
 	annotations := newWork.GetAnnotations()
-	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
-		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	if annotations != nil {
+		if annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		}
+		if annotations[decoder.WorkOriginalEventSourceAnnotationKey] != "" {
+			originalEventSource = annotations[decoder.WorkOriginalEventSourceAnnotationKey]
+		}
 	}
 
 	for _, gvr := range mw.eventTypes {
@@ -204,7 +222,7 @@ func (mw *CloudEventsManifestWorks) UpdateStatus(ctx context.Context, manifestWo
 			Action:               mqclient.UpdateRequestAction,
 		}
 
-		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, newWork); err != nil {
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, originalEventSource, eventType), eventType, newWork); err != nil {
 			return nil, err
 		}
 	}
@@ -231,9 +249,15 @@ func (mw *CloudEventsManifestWorks) Delete(ctx context.Context, name string, opt
 	deletedObj.DeletionTimestamp = &now
 
 	originalEventType := ""
+	originalEventSource := ""
 	annotations := deletedObj.GetAnnotations()
-	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
-		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	if annotations != nil {
+		if annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		}
+		if annotations[decoder.WorkOriginalEventSourceAnnotationKey] != "" {
+			originalEventSource = annotations[decoder.WorkOriginalEventSourceAnnotationKey]
+		}
 	}
 
 	for _, gvr := range mw.eventTypes {
@@ -245,10 +269,10 @@ func (mw *CloudEventsManifestWorks) Delete(ctx context.Context, name string, opt
 		eventType := mqclient.CloudEventType{
 			GroupVersionResource: gvr,
 			SubResource:          mqclient.SubResourceSpec,
-			Action:               mqclient.UpdateRequestAction,
+			Action:               mqclient.DeleteRequestAction,
 		}
 
-		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, deletedObj); err != nil {
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, originalEventSource, eventType), eventType, deletedObj); err != nil {
 			return err
 		}
 	}
@@ -286,12 +310,16 @@ func (mw *CloudEventsManifestWorks) List(ctx context.Context, opts metav1.ListOp
 
 		if len(mw.namespace) == 0 {
 			eventType.SubResource = mqclient.SubResourceStatus
-			mw.mqClient.Resync(mw.contextGetter.Context(ctx, "clusters", eventType), eventType)
+			if err := mw.mqClient.Resync(mw.contextGetter.Context(ctx, "", "", eventType), eventType); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
 		eventType.SubResource = mqclient.SubResourceSpec
-		mw.mqClient.Resync(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType)
+		if err := mw.mqClient.Resync(mw.contextGetter.Context(ctx, "", "", eventType), eventType); err != nil {
+			return nil, err
+		}
 	}
 	return &workv1.ManifestWorkList{}, nil
 }
@@ -353,9 +381,15 @@ func (mw *CloudEventsManifestWorks) Patch(ctx context.Context, name string, pt t
 	patchedManifestWork.ResourceVersion = currentResoureVersion
 
 	originalEventType := ""
+	originalEventSource := ""
 	annotations := patchedManifestWork.GetAnnotations()
-	if annotations != nil && annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
-		originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+	if annotations != nil {
+		if annotations[decoder.WorkOriginalEventTypeAnnotationKey] != "" {
+			originalEventType = annotations[decoder.WorkOriginalEventTypeAnnotationKey]
+		}
+		if annotations[decoder.WorkOriginalEventSourceAnnotationKey] != "" {
+			originalEventSource = annotations[decoder.WorkOriginalEventSourceAnnotationKey]
+		}
 	}
 
 	for _, gvr := range mw.eventTypes {
@@ -369,7 +403,7 @@ func (mw *CloudEventsManifestWorks) Patch(ctx context.Context, name string, pt t
 			SubResource:          mqclient.SubResourceSpec,
 			Action:               mqclient.UpdateRequestAction,
 		}
-		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, eventType), eventType, patchedManifestWork); err != nil {
+		if err := mw.mqClient.Publish(mw.contextGetter.Context(ctx, mw.namespace, originalEventSource, eventType), eventType, patchedManifestWork); err != nil {
 			return nil, err
 		}
 	}

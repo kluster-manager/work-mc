@@ -20,7 +20,10 @@ import (
 	"open-cluster-management.io/work/pkg/webhook/common"
 )
 
-const WorkOriginalEventTypeAnnotationKey = "io.open-cluster-management.work/work-cloud-event-type"
+const (
+	WorkOriginalEventTypeAnnotationKey   = "io.open-cluster-management.work/work-cloud-event-type"
+	WorkOriginalEventSourceAnnotationKey = "io.open-cluster-management.work/work-cloud-event-source"
+)
 
 type ManifestBundleDecoder struct {
 	clusterName string
@@ -78,7 +81,8 @@ func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.Mani
 			ResourceVersion: resourceVersionStr,
 			Generation:      resourceVersionInt,
 			Annotations: map[string]string{
-				WorkOriginalEventTypeAnnotationKey: eventType.GroupVersionResource.String(),
+				WorkOriginalEventTypeAnnotationKey:   eventType.GroupVersionResource.String(),
+				WorkOriginalEventSourceAnnotationKey: evt.Source(),
 			},
 		},
 	}
@@ -228,7 +232,8 @@ func (d *ManifestDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWo
 			ResourceVersion: resourceVersionStr,
 			Generation:      resourceVersionInt,
 			Annotations: map[string]string{
-				WorkOriginalEventTypeAnnotationKey: eventType.GroupVersionResource.String(),
+				WorkOriginalEventTypeAnnotationKey:   eventType.GroupVersionResource.String(),
+				WorkOriginalEventSourceAnnotationKey: evt.Source(),
 			},
 		},
 	}

@@ -7,5 +7,5 @@ import (
 )
 
 type ContextGetter interface {
-	Context(ctx context.Context, clusterName string, eventType mqclient.CloudEventType) context.Context
+	Context(ctx context.Context, clusterName, sourceID string, eventType mqclient.CloudEventType) context.Context
 }

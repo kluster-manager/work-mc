@@ -17,15 +17,15 @@ import (
 )
 
 // topics:
-// clusters/<cluster-id>/manifests
-// clusters/<cluster-id>/manifestsstatus
-// resync/<cluster-id>/manifests
-// resync/clusters/status
+// sources/+/clusters/+/manifests
+// sources/+/clusters/+/manifestsstatus
+// sources/clusters/+/manifestsresync
+// sources/+/clusters/manifestsstatusresync
 const (
-	ManifestsTopic             = "clusters/+/manifests"
-	ManifestsStatusTopic       = "clusters/+/manifestsstatus"
-	ResyncManifestsTopic       = "resync/+/manifests"
-	ResyncManifestsStatusTopic = "resync/+/manifestsstatus"
+	ManifestsTopic             = "sources/+/clusters/+/manifests"
+	ManifestsStatusTopic       = "sources/+/clusters/+/manifestsstatus"
+	ResyncManifestsTopic       = "sources/clusters/+/manifestsresync"
+	ResyncManifestsStatusTopic = "sources/+/clusters/manifestsstatusresync"
 )
 
 type MQTTClientOptions struct {
@@ -36,8 +36,6 @@ type MQTTClientOptions struct {
 	ConnEstablishingRetry int
 	PubQoS                int
 	SubQoS                int
-
-	clusterName string
 }
 
 func NewMQTTClientOptions() *MQTTClientOptions {
@@ -57,17 +55,14 @@ func (o *MQTTClientOptions) AddFlags(flags *pflag.FlagSet) {
 	flags.IntVar(&o.PubQoS, "mqtt-response-qos", o.PubQoS, "response Qos")
 }
 
-func (o *MQTTClientOptions) SetClusterName(clusterName string) {
-	o.clusterName = clusterName
-}
-
-func (o *MQTTClientOptions) GetClients(ctx context.Context, componentID string) (subClient, pubClient cloudevents.Client, err error) {
-	subClient, err = o.connect(ctx, fmt.Sprintf("%s-sub-client", componentID), o.SubQoS)
+// TODO need more arguments to build client id like hub hash, agent id and cluster name
+func (o *MQTTClientOptions) GetClients(ctx context.Context, clientID string, isAgent bool) (subClient, pubClient cloudevents.Client, err error) {
+	subClient, err = o.connect(ctx, clientID, isAgent, true, o.SubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	pubClient, err = o.connect(ctx, fmt.Sprintf("%s-pub-client", componentID), o.PubQoS)
+	pubClient, err = o.connect(ctx, clientID, isAgent, false, o.PubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -75,7 +70,7 @@ func (o *MQTTClientOptions) GetClients(ctx context.Context, componentID string) 
 	return subClient, pubClient, nil
 }
 
-func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, qos int) (cloudevents.Client, error) {
+func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, isAgent, isSub bool, qos int) (cloudevents.Client, error) {
 	var conn net.Conn
 
 	for i := 0; i <= o.ConnEstablishingRetry; i++ {
@@ -94,9 +89,14 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, qos in
 		break
 	}
 
+	mqclientID := fmt.Sprintf("%s-pub-client", clientID)
+	if isSub {
+		mqclientID = fmt.Sprintf("%s-sub-client", clientID)
+	}
+
 	cp := &paho.Connect{
 		KeepAlive:  o.KeepAlive,
-		ClientID:   clientID,
+		ClientID:   mqclientID,
 		CleanStart: true,
 	}
 
@@ -114,17 +114,17 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, qos in
 		Conn: conn,
 	}
 
-	// hub sub topics
-	// clusters/+/manifestsstatus      receive the workload status from spoke
-	// resync/+/manifests              response to send workload to a specified cluster
-	// spoke sub topics
-	// clusters/cluster1/manifests     receive the workload from hub
-	// resync/clusters/manifestsstatus response to send workload status to hub
-	subTopic := ManifestsStatusTopic
+	// hub sub topics:
+	// - sources/sourceID/clusters/+/manifestsstatus    receive the workload status from spoke
+	// - sources/clusters/+/manifestsresync             response to send workload status to hub
+	subTopic := replaceNth(ManifestsStatusTopic, "+", clientID, 1)
 	resyncResponseTopic := ResyncManifestsTopic
-	if len(o.clusterName) != 0 {
-		subTopic = strings.Replace(ManifestsTopic, "+", o.clusterName, -1)
-		resyncResponseTopic = strings.Replace(ResyncManifestsStatusTopic, "+", "clusters", -1)
+	if isAgent {
+		// spoke sub topics:
+		// - sources/+/clusters/agentID/manifests        receive the workload from hub
+		// - sources/+/clusters/manifestsstatusresync    receive the workload status from spoke
+		subTopic = replaceNth(ManifestsTopic, "+", clientID, 2)
+		resyncResponseTopic = ResyncManifestsStatusTopic
 	}
 
 	p, err := cemqtt.New(ctx, cc, cp, "", []string{subTopic, resyncResponseTopic}, byte(qos), false)
@@ -138,7 +138,24 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, qos in
 		log.Fatalf("failed to create client, %v", err)
 	}
 
-	klog.Infof("Created cloudevents client with client ID %s that is connected to %s", clientID, o.BrokerHost)
+	klog.Infof("Created cloudevents client with client ID %s that is connected to %s", mqclientID, o.BrokerHost)
 
 	return ceClient, nil
+}
+
+// Replace the nth occurrence of old in str by new.
+func replaceNth(str, old, new string, n int) string {
+	i := 0
+	for m := 1; m <= n; m++ {
+		x := strings.Index(str[i:], old)
+		if x < 0 {
+			break
+		}
+		i += x
+		if m == n {
+			return str[:i] + new + str[i+len(old):]
+		}
+		i += len(old)
+	}
+	return str
 }
