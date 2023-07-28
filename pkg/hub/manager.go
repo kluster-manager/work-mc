@@ -13,8 +13,8 @@ import (
 	clusterclientset "open-cluster-management.io/api/client/cluster/clientset/versioned"
 	clusterinformers "open-cluster-management.io/api/client/cluster/informers/externalversions"
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
+	"open-cluster-management.io/work/pkg/clients/mqclient/protocol/mqtt"
 	"open-cluster-management.io/work/pkg/clients/workclient"
-	"open-cluster-management.io/work/pkg/clients/workclient/protocal/mqtt"
 	"open-cluster-management.io/work/pkg/hub/controllers/manifestworkreplicasetcontroller"
 )
 

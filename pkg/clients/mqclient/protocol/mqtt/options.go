@@ -20,7 +20,7 @@ import (
 // clusters/<cluster-id>/manifests
 // clusters/<cluster-id>/manifestsstatus
 // resync/<cluster-id>/manifests
-// resync/clusters/manifestsstatus
+// resync/clusters/status
 const (
 	ManifestsTopic             = "clusters/+/manifests"
 	ManifestsStatusTopic       = "clusters/+/manifestsstatus"
@@ -36,6 +36,8 @@ type MQTTClientOptions struct {
 	ConnEstablishingRetry int
 	PubQoS                int
 	SubQoS                int
+
+	clusterName string
 }
 
 func NewMQTTClientOptions() *MQTTClientOptions {
@@ -55,18 +57,17 @@ func (o *MQTTClientOptions) AddFlags(flags *pflag.FlagSet) {
 	flags.IntVar(&o.PubQoS, "mqtt-response-qos", o.PubQoS, "response Qos")
 }
 
-// TODO need more arguments to build client id like hub hash, agent id and cluster name
-func (o *MQTTClientOptions) GetClients(ctx context.Context, clusterName string) (subClient, pubClient cloudevents.Client, err error) {
-	clientIDPrefix := "hub"
-	if len(clusterName) != 0 {
-		clientIDPrefix = clusterName
-	}
-	subClient, err = o.connect(ctx, clusterName, fmt.Sprintf("%s-sub-client", clientIDPrefix), o.SubQoS)
+func (o *MQTTClientOptions) SetClusterName(clusterName string) {
+	o.clusterName = clusterName
+}
+
+func (o *MQTTClientOptions) GetClients(ctx context.Context, componentID string) (subClient, pubClient cloudevents.Client, err error) {
+	subClient, err = o.connect(ctx, fmt.Sprintf("%s-sub-client", componentID), o.SubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	pubClient, err = o.connect(ctx, clusterName, fmt.Sprintf("%s-pub-client", clientIDPrefix), o.PubQoS)
+	pubClient, err = o.connect(ctx, fmt.Sprintf("%s-pub-client", componentID), o.PubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -74,7 +75,7 @@ func (o *MQTTClientOptions) GetClients(ctx context.Context, clusterName string) 
 	return subClient, pubClient, nil
 }
 
-func (o *MQTTClientOptions) connect(ctx context.Context, clusterName, clientID string, qos int) (cloudevents.Client, error) {
+func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, qos int) (cloudevents.Client, error) {
 	var conn net.Conn
 
 	for i := 0; i <= o.ConnEstablishingRetry; i++ {
@@ -121,8 +122,8 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clusterName, clientID s
 	// resync/clusters/manifestsstatus response to send workload status to hub
 	subTopic := ManifestsStatusTopic
 	resyncResponseTopic := ResyncManifestsTopic
-	if len(clusterName) != 0 {
-		subTopic = strings.Replace(ManifestsTopic, "+", clusterName, -1)
+	if len(o.clusterName) != 0 {
+		subTopic = strings.Replace(ManifestsTopic, "+", o.clusterName, -1)
 		resyncResponseTopic = strings.Replace(ResyncManifestsStatusTopic, "+", "clusters", -1)
 	}
 

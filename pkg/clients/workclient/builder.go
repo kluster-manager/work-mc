@@ -11,10 +11,10 @@ import (
 	workclientset "open-cluster-management.io/api/client/work/clientset/versioned"
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
+	"open-cluster-management.io/work/pkg/clients/mqclient/protocol/mqtt"
 	"open-cluster-management.io/work/pkg/clients/workclient/decoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/encoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
-	"open-cluster-management.io/work/pkg/clients/workclient/protocal/mqtt"
 	"open-cluster-management.io/work/pkg/clients/workclient/receiver"
 	"open-cluster-management.io/work/pkg/clients/workclient/statushash"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
@@ -64,6 +64,7 @@ func NewWorkClientBuilder(source string) *WorkClientBuilder {
 
 func (b *WorkClientBuilder) WithClusterName(clusterName string) *WorkClientBuilder {
 	b.clusterName = clusterName
+	b.mqttOptions.SetClusterName(clusterName)
 	return b
 }
 
@@ -103,7 +104,7 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 	// override the workv1 client with cloud event MQTT client
 	if b.mqttOptions != nil && b.mqttOptions.BrokerHost != "" {
-		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, b.clusterName)
+		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, b.source)
 		if err != nil {
 			return nil, err
 		}

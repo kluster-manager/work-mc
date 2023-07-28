@@ -21,10 +21,10 @@ import (
 	workv1client "open-cluster-management.io/api/client/work/clientset/versioned/typed/work/v1"
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
+	"open-cluster-management.io/work/pkg/clients/mqclient/protocol"
 	"open-cluster-management.io/work/pkg/clients/workclient/decoder"
 	"open-cluster-management.io/work/pkg/clients/workclient/lister"
 	"open-cluster-management.io/work/pkg/clients/workclient/payload"
-	"open-cluster-management.io/work/pkg/clients/workclient/protocal"
 	"open-cluster-management.io/work/pkg/clients/workclient/watcher"
 )
 
@@ -32,7 +32,7 @@ var manifestWorkGR = schema.GroupResource{Group: workv1.GroupName, Resource: "ma
 
 type CloudEventsManifestWorks struct {
 	mqClient      mqclient.MessageQueueInterface[*workv1.ManifestWork]
-	contextGetter protocal.ContextGetter
+	contextGetter protocol.ContextGetter
 	lister        *lister.ManifestWorkLister
 	watcher       *watcher.ManifestWorkWatcher
 	eventTypes    []mqclient.GroupVersionResource
@@ -43,7 +43,7 @@ var _ workv1client.ManifestWorkInterface = &CloudEventsManifestWorks{}
 
 func NewCloudEventsManifestWorks(
 	mqClient mqclient.MessageQueueInterface[*workv1.ManifestWork],
-	contextGetter protocal.ContextGetter,
+	contextGetter protocol.ContextGetter,
 	lister *lister.ManifestWorkLister,
 	watcher *watcher.ManifestWorkWatcher,
 	supportedTypes []mqclient.GroupVersionResource,
