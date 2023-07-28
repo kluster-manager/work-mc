@@ -16,13 +16,13 @@ type ManifestWorkLister struct {
 
 var _ mqclient.Lister[*workv1.ManifestWork] = &ManifestWorkLister{}
 
-func (l *ManifestWorkLister) List() []*workv1.ManifestWork {
+func (l *ManifestWorkLister) List(source, clusterName string) ([]*workv1.ManifestWork, error) {
 	objs := l.store.List()
 	works := make([]*workv1.ManifestWork, len(objs))
 	for i := range objs {
 		works[i] = objs[i].(*workv1.ManifestWork)
 	}
-	return works
+	return works, nil
 }
 
 func (l *ManifestWorkLister) GetByKey(namespace, name string) (*workv1.ManifestWork, bool, error) {

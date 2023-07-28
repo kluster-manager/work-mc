@@ -70,7 +70,11 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("clusters/%s/manifests", c.clusterName))
 		}
 
-		objs := c.lister.List()
+		objs, err := c.lister.List(c.source, c.clusterName)
+		if err != nil {
+			return err
+		}
+
 		resourceVersions := &payload.ManifestVersionList{Versions: make([]payload.ManifestVersion, 0, len(objs))}
 		for i, obj := range objs {
 			resourceVersion, err := strconv.ParseInt(obj.GetResourceVersion(), 10, 64)
@@ -93,7 +97,11 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			evt.SetExtension(resyncRespTopicKey, "clusters/+/manifestsstatus")
 		}
 
-		objs := c.lister.List()
+		objs, err := c.lister.List(c.source, c.clusterName)
+		if err != nil {
+			return err
+		}
+
 		hashes := &payload.ManifestStatusHashList{Hashes: make([]payload.ManifestStatusHash, 0, len(objs))}
 		for i, obj := range objs {
 			statusHash, err := c.statusHashGetter.Get(obj)
@@ -189,11 +197,17 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...Resou
 		case SubResourceSpec:
 			obj, err := decoder.DecodeSpec(&evt)
 			if err != nil {
-				klog.Errorf("failed to decode manifests, %v", err)
+				klog.Errorf("failed to decode spec, %v", err)
 				return
 			}
 
-			if event := c.generateManifestEvent(obj); event != nil {
+			event, err := c.generateSpecEvent(obj)
+			if err != nil {
+				klog.Errorf("failed to generate spec event, %v", err)
+				return
+			}
+
+			if event != nil {
 				for _, handler := range handlers {
 					handler(event.Type, event.Object)
 				}
@@ -201,11 +215,17 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...Resou
 		case SubResourceStatus:
 			obj, err := decoder.DecodeStatus(&evt)
 			if err != nil {
-				klog.Errorf("failed to decode manifestsstatus, %v", err)
+				klog.Errorf("failed to decode status, %v", err)
 				return
 			}
 
-			if event := c.generateManifestStatusEvent(obj); event != nil {
+			event, err := c.generateStatusEvent(obj)
+			if err != nil {
+				klog.Errorf("failed to generate status event, %v", err)
+				return
+			}
+
+			if event != nil {
 				for _, handler := range handlers {
 					handler(event.Type, event.Object)
 				}
@@ -235,7 +255,11 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 
 	cloudeventCtx := c.toCloudEventContext(ctx, evt)
 
-	for _, obj := range c.lister.List() {
+	objs, err := c.lister.List(c.source, c.clusterName)
+	if err != nil {
+		return err
+	}
+	for _, obj := range objs {
 		lastResourceVersion := findResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
 		currentResourceVersion, err := strconv.ParseInt(obj.GetResourceVersion(), 10, 64)
 		if err != nil {
@@ -251,7 +275,11 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 
 	// the manifests do not exist in the hub, but exist in the spoke, delete them
 	for _, rv := range resourceVersions.Versions {
-		obj, exists := c.getObj(rv.ResourceID)
+		obj, exists, err := c.getObj(rv.ResourceID)
+		if err != nil {
+			return err
+		}
+
 		if exists {
 			continue
 		}
@@ -278,7 +306,12 @@ func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersi
 		Action:               ResyncResponseAction,
 	}
 
-	for _, obj := range c.lister.List() {
+	objs, err := c.lister.List(c.source, c.clusterName)
+	if err != nil {
+		return err
+	}
+
+	for _, obj := range objs {
 		lastHash, ok := findStatusHash(string(obj.GetUID()), statusHashes.Hashes)
 		if !ok {
 			// the manifest is not on the hub, but exists on the spoke, ignore this work,
@@ -305,47 +338,54 @@ func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersi
 	return nil
 }
 
-func (c *MessageQueueClient[T]) generateManifestEvent(obj T) *Event[T] {
-	lastObj, exists := c.getObj(string(obj.GetUID()))
+func (c *MessageQueueClient[T]) generateSpecEvent(obj T) (*Event[T], error) {
+	lastObj, exists, err := c.getObj(string(obj.GetUID()))
+	if err != nil {
+		return nil, err
+	}
 
 	if !exists {
-		return &Event[T]{Type: Added, Object: obj}
+		return &Event[T]{Type: Added, Object: obj}, nil
 	}
 
 	if !obj.GetDeletionTimestamp().IsZero() {
-		return &Event[T]{Type: Deleted, Object: obj}
+		return &Event[T]{Type: Deleted, Object: obj}, nil
 	}
 
 	if obj.GetResourceVersion() == lastObj.GetResourceVersion() {
-		return nil
+		return nil, nil
 	}
 
-	return &Event[T]{Type: Modified, Object: obj}
+	return &Event[T]{Type: Modified, Object: obj}, nil
 }
 
-func (c *MessageQueueClient[T]) generateManifestStatusEvent(obj T) *Event[T] {
-	lastObj, exists := c.getObj(string(obj.GetUID()))
+func (c *MessageQueueClient[T]) generateStatusEvent(obj T) (*Event[T], error) {
+	lastObj, exists, err := c.getObj(string(obj.GetUID()))
+	if err != nil {
+		return nil, err
+	}
+
 	if !exists {
-		return nil
+		return nil, nil
 	}
 
 	lastStatusHash, err := c.statusHashGetter.Get(lastObj)
 	if err != nil {
 		klog.Warningf("failed to hash object %s status, %v", lastObj.GetUID(), err)
-		return nil
+		return nil, err
 	}
 
 	currentStatusHash, err := c.statusHashGetter.Get(obj)
 	if err != nil {
 		klog.Warningf("failed to hash object %s status, %v", obj.GetUID(), err)
-		return nil
+		return nil, nil
 	}
 
 	if lastStatusHash == currentStatusHash {
-		return nil
+		return nil, nil
 	}
 
-	return &Event[T]{Type: StatusModified, Object: obj}
+	return &Event[T]{Type: StatusModified, Object: obj}, nil
 }
 
 // TODO support more protocals
@@ -359,14 +399,19 @@ func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cl
 	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
 }
 
-func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool) {
-	for _, obj := range c.lister.List() {
+func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool, err error) {
+	objs, err := c.lister.List(c.source, c.clusterName)
+	if err != nil {
+		return obj, false, err
+	}
+
+	for _, obj := range objs {
 		if string(obj.GetUID()) == resourceID {
-			return obj, true
+			return obj, true, nil
 		}
 	}
 
-	return obj, false
+	return obj, false, nil
 }
 
 func findResourceVersion(id string, versions []payload.ManifestVersion) int64 {

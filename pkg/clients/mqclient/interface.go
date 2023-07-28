@@ -33,7 +33,7 @@ type Event[T ManifestObject] struct {
 }
 
 type Lister[T ManifestObject] interface {
-	List() []T
+	List(source, clusterName string) ([]T, error)
 }
 
 type Encoder[T ManifestObject] interface {
