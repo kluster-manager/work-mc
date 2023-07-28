@@ -18,12 +18,12 @@ func (*MQTTContextGetter) Context(ctx context.Context, clusterName string, event
 	if eventType.Action == mqclient.ResyncRequestAction {
 		switch eventType.SubResource {
 		case mqclient.SubResourceSpec:
-			// hub publishes event to topic resync/clusters/manifestsstatus request to get resources status
-			// from all clusters
-			return cloudeventscontext.WithTopic(ctx, strings.Replace(ResyncManifestsTopic, "+", clusterName, -1))
-		case mqclient.SubResourceStatus:
 			// spoke publishes event to topic resync/<cluster-id>/manifests request to get resoruces spec from a
 			// specified cluster
+			return cloudeventscontext.WithTopic(ctx, strings.Replace(ResyncManifestsTopic, "+", clusterName, -1))
+		case mqclient.SubResourceStatus:
+			// hub publishes event to topic resync/clusters/manifestsstatus request to get resources status
+			// from all clusters
 			return cloudeventscontext.WithTopic(ctx, strings.Replace(ResyncManifestsStatusTopic, "+", clusterName, -1))
 		}
 	}
@@ -33,7 +33,7 @@ func (*MQTTContextGetter) Context(ctx context.Context, clusterName string, event
 		// hub publishes event to topic clusters/<cluster-id>/manifests send the resource spec to a specified cluster
 		return cloudeventscontext.WithTopic(ctx, strings.Replace(ManifestsTopic, "+", clusterName, -1))
 	case mqclient.SubResourceStatus:
-		// spoke publishes event to topic clusters/<cluster-id>/status send the resource status to a specified cluster
+		// spoke publishes event to topic clusters/<cluster-id>/manifestsstatus send the resource status to a specified cluster
 		return cloudeventscontext.WithTopic(ctx, strings.Replace(ManifestsStatusTopic, "+", clusterName, -1))
 	}
 	return ctx

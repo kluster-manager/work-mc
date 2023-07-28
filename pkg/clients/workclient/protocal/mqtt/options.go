@@ -20,7 +20,7 @@ import (
 // clusters/<cluster-id>/manifests
 // clusters/<cluster-id>/manifestsstatus
 // resync/<cluster-id>/manifests
-// resync/clusters/status
+// resync/clusters/manifestsstatus
 const (
 	ManifestsTopic             = "clusters/+/manifests"
 	ManifestsStatusTopic       = "clusters/+/manifestsstatus"

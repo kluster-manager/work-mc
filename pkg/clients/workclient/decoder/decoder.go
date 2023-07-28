@@ -33,8 +33,9 @@ func NewManifestBundleDecoder(restMapper meta.RESTMapper) *ManifestBundleDecoder
 	return &ManifestBundleDecoder{restMapper: restMapper}
 }
 
-func (d *ManifestBundleDecoder) WithClusterName(clusterName string) {
+func (d *ManifestBundleDecoder) WithClusterName(clusterName string) *ManifestBundleDecoder {
 	d.clusterName = clusterName
+	return d
 }
 
 func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
@@ -182,8 +183,9 @@ func NewManifestDecoder(restMapper meta.RESTMapper) *ManifestDecoder {
 	return &ManifestDecoder{restMapper: restMapper}
 }
 
-func (d *ManifestDecoder) WithClusterName(clusterName string) {
+func (d *ManifestDecoder) WithClusterName(clusterName string) *ManifestDecoder {
 	d.clusterName = clusterName
+	return d
 }
 
 func (d *ManifestDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
