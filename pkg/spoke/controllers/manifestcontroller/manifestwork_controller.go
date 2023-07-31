@@ -307,6 +307,11 @@ func (m *ManifestWorkController) applyOneManifest(
 		return result
 	}
 
+	// ignore the uid
+	if len(required.GetUID()) != 0 {
+		required.SetUID("")
+	}
+
 	resMeta, gvr, err := helper.BuildResourceMeta(index, required, m.restMapper)
 	result.resourceMeta = resMeta
 	if err != nil {
