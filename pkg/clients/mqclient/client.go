@@ -17,7 +17,10 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-const resyncRespTopicKey = "resyncRespTopic"
+const (
+	resyncRespTopicKey  = "resyncRespTopic"
+	clusterNameEventKey = "clustername"
+)
 
 type MessageQueueClient[T ManifestObject] struct {
 	subClient        cloudevents.Client
@@ -69,6 +72,8 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			//TODO set the topic from outside
 			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("clusters/%s/manifests", c.clusterName))
 		}
+
+		evt.SetExtension(clusterNameEventKey, c.clusterName)
 
 		objs, err := c.lister.List(c.source, c.clusterName)
 		if err != nil {
@@ -253,12 +258,17 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 		Action:               ResyncResponseAction,
 	}
 
-	cloudeventCtx := c.toCloudEventContext(ctx, evt)
-
-	objs, err := c.lister.List(c.source, c.clusterName)
+	clusterName, err := evt.Context.GetExtension(clusterNameEventKey)
 	if err != nil {
 		return err
 	}
+
+	objs, err := c.lister.List(evt.Context.GetSource(), fmt.Sprintf("%s", clusterName))
+	if err != nil {
+		return err
+	}
+
+	cloudeventCtx := c.toCloudEventContext(ctx, evt)
 	for _, obj := range objs {
 		lastResourceVersion := findResourceVersion(string(obj.GetUID()), resourceVersions.Versions)
 		currentResourceVersion, err := strconv.ParseInt(obj.GetResourceVersion(), 10, 64)
