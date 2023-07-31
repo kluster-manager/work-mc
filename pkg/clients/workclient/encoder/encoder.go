@@ -58,10 +58,10 @@ func (d *ManifestBundleEncoder) EncodeStatus(eventType, source string, work *wor
 	evt.SetSource(source)
 	evt.SetType(eventType)
 	evt.SetTime(time.Now())
-	evt.SetDataContentType("application/json")
 
 	evt.SetExtension("resourceID", string(work.UID))
 	evt.SetExtension("resourceVersion", work.ResourceVersion)
+	evt.SetExtension("clusterName", work.Namespace)
 
 	manifestsStatus := &payload.ManifestStatus{
 		Conditions:     work.Status.Conditions,
@@ -89,7 +89,6 @@ func (d *ManifestEncoder) EncodeSpec(eventType, source string, work *workv1.Mani
 	evt.SetSource(source)
 	evt.SetType(eventType)
 	evt.SetTime(time.Now())
-	evt.SetDataContentType("application/json")
 
 	evt.SetExtension("resourceID", string(work.UID))
 	evt.SetExtension("resourceVersion", work.ResourceVersion)
@@ -130,6 +129,7 @@ func (d *ManifestEncoder) EncodeStatus(eventType, source string, work *workv1.Ma
 
 	evt.SetExtension("resourceID", string(work.UID))
 	evt.SetExtension("resourceVersion", work.ResourceVersion)
+	evt.SetExtension("clusterName", work.Namespace)
 
 	resourceStatusPayload := &payload.ResourceStatus{
 		ReconcileStatus: payload.ReconcileStatus{

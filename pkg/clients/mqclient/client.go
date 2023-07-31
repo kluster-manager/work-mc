@@ -17,10 +17,7 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-const (
-	resyncRespTopicKey  = "resyncRespTopic"
-	clusterNameEventKey = "clustername"
-)
+const resyncRespTopicKey = "resyncRespTopic"
 
 type MessageQueueClient[T ManifestObject] struct {
 	subClient        cloudevents.Client
@@ -73,7 +70,7 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("clusters/%s/manifests", c.clusterName))
 		}
 
-		evt.SetExtension(clusterNameEventKey, c.clusterName)
+		evt.SetExtension("clusterName", c.clusterName)
 
 		objs, err := c.lister.List(c.source, c.clusterName)
 		if err != nil {
@@ -102,7 +99,8 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			evt.SetExtension(resyncRespTopicKey, "clusters/+/manifestsstatus")
 		}
 
-		objs, err := c.lister.List(c.source, c.clusterName)
+		// TODO list objets from all clusters
+		objs, err := c.lister.List(c.source, "")
 		if err != nil {
 			return err
 		}
@@ -206,7 +204,7 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...Resou
 				return
 			}
 
-			event, err := c.generateSpecEvent(obj)
+			event, err := c.generateSpecEvent(evt.Context.GetSource(), c.clusterName, obj)
 			if err != nil {
 				klog.Errorf("failed to generate spec event, %v", err)
 				return
@@ -218,13 +216,19 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...Resou
 				}
 			}
 		case SubResourceStatus:
+			clusterName, err := evt.Context.GetExtension("clusterName")
+			if err != nil {
+				klog.Errorf("failed to find cluster name, %v", err)
+				return
+			}
+
 			obj, err := decoder.DecodeStatus(&evt)
 			if err != nil {
 				klog.Errorf("failed to decode status, %v", err)
 				return
 			}
 
-			event, err := c.generateStatusEvent(obj)
+			event, err := c.generateStatusEvent(evt.Context.GetSource(), fmt.Sprintf("%s", clusterName), obj)
 			if err != nil {
 				klog.Errorf("failed to generate status event, %v", err)
 				return
@@ -258,7 +262,7 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 		Action:               ResyncResponseAction,
 	}
 
-	clusterName, err := evt.Context.GetExtension(clusterNameEventKey)
+	clusterName, err := evt.Context.GetExtension("clusterName")
 	if err != nil {
 		return err
 	}
@@ -285,11 +289,7 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 
 	// the manifests do not exist in the hub, but exist in the spoke, delete them
 	for _, rv := range resourceVersions.Versions {
-		obj, exists, err := c.getObj(rv.ResourceID)
-		if err != nil {
-			return err
-		}
-
+		obj, exists := c.getObj(rv.ResourceID, objs)
 		if exists {
 			continue
 		}
@@ -348,11 +348,13 @@ func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersi
 	return nil
 }
 
-func (c *MessageQueueClient[T]) generateSpecEvent(obj T) (*Event[T], error) {
-	lastObj, exists, err := c.getObj(string(obj.GetUID()))
+func (c *MessageQueueClient[T]) generateSpecEvent(source, clusterName string, obj T) (*Event[T], error) {
+	objs, err := c.lister.List(source, clusterName)
 	if err != nil {
 		return nil, err
 	}
+
+	lastObj, exists := c.getObj(string(obj.GetUID()), objs)
 
 	if !exists {
 		return &Event[T]{Type: Added, Object: obj}, nil
@@ -369,12 +371,13 @@ func (c *MessageQueueClient[T]) generateSpecEvent(obj T) (*Event[T], error) {
 	return &Event[T]{Type: Modified, Object: obj}, nil
 }
 
-func (c *MessageQueueClient[T]) generateStatusEvent(obj T) (*Event[T], error) {
-	lastObj, exists, err := c.getObj(string(obj.GetUID()))
+func (c *MessageQueueClient[T]) generateStatusEvent(source, clusterName string, obj T) (*Event[T], error) {
+	objs, err := c.lister.List(source, clusterName)
 	if err != nil {
 		return nil, err
 	}
 
+	lastObj, exists := c.getObj(string(obj.GetUID()), objs)
 	if !exists {
 		return nil, nil
 	}
@@ -409,19 +412,14 @@ func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cl
 	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
 }
 
-func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool, err error) {
-	objs, err := c.lister.List(c.source, c.clusterName)
-	if err != nil {
-		return obj, false, err
-	}
-
+func (c *MessageQueueClient[T]) getObj(resourceID string, objs []T) (obj T, exists bool) {
 	for _, obj := range objs {
 		if string(obj.GetUID()) == resourceID {
-			return obj, true, nil
+			return obj, true
 		}
 	}
 
-	return obj, false, nil
+	return obj, false
 }
 
 func findResourceVersion(id string, versions []payload.ManifestVersion) int64 {

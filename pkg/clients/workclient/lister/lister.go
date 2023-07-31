@@ -16,7 +16,7 @@ type ManifestWorkLister struct {
 
 var _ mqclient.Lister[*workv1.ManifestWork] = &ManifestWorkLister{}
 
-func (l *ManifestWorkLister) List(source, clusterName string) ([]*workv1.ManifestWork, error) {
+func (l *ManifestWorkLister) List(_, _ string) ([]*workv1.ManifestWork, error) {
 	objs := l.store.List()
 	works := make([]*workv1.ManifestWork, len(objs))
 	for i := range objs {
