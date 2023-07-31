@@ -17,15 +17,15 @@ import (
 )
 
 // topics:
-// sources/+/clusters/+/manifests
-// sources/+/clusters/+/manifestsstatus
-// sources/clusters/+/manifestsresync
-// sources/+/clusters/manifestsstatusresync
+// sources/+/clusters/+/spec
+// sources/+/clusters/+/status
+// sources/+/clusters/+/specresync
+// sources/+/clusters/statusresync
 const (
-	ManifestsTopic             = "sources/+/clusters/+/manifests"
-	ManifestsStatusTopic       = "sources/+/clusters/+/manifestsstatus"
-	ResyncManifestsTopic       = "sources/clusters/+/manifestsresync"
-	ResyncManifestsStatusTopic = "sources/+/clusters/manifestsstatusresync"
+	ManifestsTopic             = "sources/+/clusters/+/spec"
+	ManifestsStatusTopic       = "sources/+/clusters/+/status"
+	ResyncManifestsTopic       = "sources/+/clusters/+/specresync"
+	ResyncManifestsStatusTopic = "sources/+/clusters/statusresync"
 )
 
 type MQTTClientOptions struct {
@@ -36,6 +36,7 @@ type MQTTClientOptions struct {
 	ConnEstablishingRetry int
 	PubQoS                int
 	SubQoS                int
+	clusterName           string
 }
 
 func NewMQTTClientOptions() *MQTTClientOptions {
@@ -55,14 +56,17 @@ func (o *MQTTClientOptions) AddFlags(flags *pflag.FlagSet) {
 	flags.IntVar(&o.PubQoS, "mqtt-response-qos", o.PubQoS, "response Qos")
 }
 
-// TODO need more arguments to build client id like hub hash, agent id and cluster name
-func (o *MQTTClientOptions) GetClients(ctx context.Context, clientID string, isAgent bool) (subClient, pubClient cloudevents.Client, err error) {
-	subClient, err = o.connect(ctx, clientID, isAgent, true, o.SubQoS)
+func (o *MQTTClientOptions) SetClusterName(clusterName string) {
+	o.clusterName = clusterName
+}
+
+func (o *MQTTClientOptions) GetClients(ctx context.Context, clientID string) (subClient, pubClient cloudevents.Client, err error) {
+	subClient, err = o.connect(ctx, clientID, fmt.Sprintf("%s-sub-client", clientID), o.SubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	pubClient, err = o.connect(ctx, clientID, isAgent, false, o.PubQoS)
+	pubClient, err = o.connect(ctx, clientID, fmt.Sprintf("%s-pub-client", clientID), o.PubQoS)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -70,7 +74,7 @@ func (o *MQTTClientOptions) GetClients(ctx context.Context, clientID string, isA
 	return subClient, pubClient, nil
 }
 
-func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, isAgent, isSub bool, qos int) (cloudevents.Client, error) {
+func (o *MQTTClientOptions) connect(ctx context.Context, clientID, mqclientID string, qos int) (cloudevents.Client, error) {
 	var conn net.Conn
 
 	for i := 0; i <= o.ConnEstablishingRetry; i++ {
@@ -87,11 +91,6 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, isAgen
 		}
 
 		break
-	}
-
-	mqclientID := fmt.Sprintf("%s-pub-client", clientID)
-	if isSub {
-		mqclientID = fmt.Sprintf("%s-sub-client", clientID)
 	}
 
 	cp := &paho.Connect{
@@ -115,14 +114,14 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID string, isAgen
 	}
 
 	// hub sub topics:
-	// - sources/sourceID/clusters/+/manifestsstatus    receive the workload status from spoke
-	// - sources/clusters/+/manifestsresync             response to send workload status to hub
+	// - sources/<sourceHash>/clusters/+/status    receive the workload status from spoke clusters
+	// - sources/+/clusters/+/specresync           receive the workload specresync request from spoke clusters
 	subTopic := replaceNth(ManifestsStatusTopic, "+", clientID, 1)
 	resyncResponseTopic := ResyncManifestsTopic
-	if isAgent {
+	if o.clusterName != "" {
 		// spoke sub topics:
-		// - sources/+/clusters/agentID/manifests        receive the workload from hub
-		// - sources/+/clusters/manifestsstatusresync    receive the workload status from spoke
+		// - sources/+/clusters/<clusterName>/spec    receive the workload spec from sources
+		// - sources/+/clusters/statusresync          receive the workload statusresync request from sources
 		subTopic = replaceNth(ManifestsTopic, "+", clientID, 2)
 		resyncResponseTopic = ResyncManifestsStatusTopic
 	}

@@ -17,10 +17,7 @@ import (
 	"open-cluster-management.io/work/pkg/clients/mqclient/payload"
 )
 
-const (
-	resyncResTopicKey   = "resyncrestopic"
-	clusterNameEventKey = "clustername"
-)
+const resyncRespTopicKey = "resyncresptopic"
 
 type MessageQueueClient[T ManifestObject] struct {
 	subClient        cloudevents.Client
@@ -29,12 +26,13 @@ type MessageQueueClient[T ManifestObject] struct {
 	decoders         map[GroupVersionResource]Decoder[T]
 	encoders         map[GroupVersionResource]Encoder[T]
 	statusHashGetter StatusHashGetter[T]
-	clientID         string
 	clusterName      string
+	sourceHash       string
+	source           string
 }
 
 func NewMessageQueueClient[T ManifestObject](
-	clientID string,
+	clusterName, sourceHash, source string,
 	subClient, pubClinet cloudevents.Client,
 	lister Lister[T],
 	statusHashGetter StatusHashGetter[T],
@@ -46,8 +44,18 @@ func NewMessageQueueClient[T ManifestObject](
 		decoders:         make(map[GroupVersionResource]Decoder[T]),
 		encoders:         make(map[GroupVersionResource]Encoder[T]),
 		statusHashGetter: statusHashGetter,
-		clientID:         clientID,
+		clusterName:      clusterName,
+		sourceHash:       sourceHash,
+		source:           source,
 	}
+}
+
+func (c *MessageQueueClient[T]) GetSourceHash() string {
+	return c.sourceHash
+}
+
+func (c *MessageQueueClient[T]) GetClusterName() string {
+	return c.clusterName
 }
 
 func (c *MessageQueueClient[T]) WithEventDataHandler(gvr GroupVersionResource, encoder Encoder[T], decoder Decoder[T]) {
@@ -55,26 +63,22 @@ func (c *MessageQueueClient[T]) WithEventDataHandler(gvr GroupVersionResource, e
 	c.encoders[gvr] = encoder
 }
 
-func (c *MessageQueueClient[T]) WithClusterName(clusterName string) {
-	c.clusterName = clusterName
-}
-
 func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEventType) error {
 	evt := cloudevents.NewEvent()
-	evt.SetID(uuid.New().String()) // TODO do we need to set id, time and data content type??
-	evt.SetSource(c.clientID)
+	evt.SetID(uuid.New().String())
 	evt.SetType(eventType.String())
 	evt.SetTime(time.Now())
 
 	switch eventType.SubResource {
 	case SubResourceSpec:
+		evt.SetSource(c.clusterName)
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
-			evt.SetExtension(resyncResTopicKey, fmt.Sprintf("sources/+/clusters/%s/manifests", c.clientID))
+			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/+/clusters/%s/spec", c.clusterName))
 		}
-		evt.SetExtension(clusterNameEventKey, c.clusterName)
+		evt.SetExtension("clusterName", c.clusterName)
 
-		objs, err := c.lister.List(c.clientID, c.clusterName)
+		objs, err := c.lister.List(c.source, c.clusterName)
 		if err != nil {
 			return err
 		}
@@ -96,12 +100,14 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			return fmt.Errorf("failed to set data to cloud event: %v", err)
 		}
 	case SubResourceStatus:
+		evt.SetSource(fmt.Sprintf("%s/%s", c.sourceHash, c.source))
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
-			evt.SetExtension(resyncResTopicKey, fmt.Sprintf("sources/%s/clusters/+/manifestsstatus", c.clientID))
+			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/%s/clusters/+/status", c.sourceHash))
 		}
 
-		objs, err := c.lister.List(c.clientID, c.clusterName)
+		// TODO list objets from all clusters
+		objs, err := c.lister.List(c.source, "")
 		if err != nil {
 			return err
 		}
@@ -135,6 +141,8 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 }
 
 func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEventType, obj T) error {
+	topic := cloudeventscontext.TopicFrom(ctx)
+	klog.Infof("publishing event to topic %s", topic)
 	encoder, ok := c.encoders[eventType.GroupVersionResource]
 	if !ok {
 		return fmt.Errorf("failed to find the encoder for event type %s", eventType)
@@ -144,12 +152,12 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEven
 	var err error
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		evt, err = encoder.EncodeSpec(eventType.String(), c.clientID, obj)
+		evt, err = encoder.EncodeSpec(eventType.String(), fmt.Sprintf("%s/%s", c.sourceHash, c.source), obj)
 		if err != nil {
 			return err
 		}
 	case SubResourceStatus:
-		evt, err = encoder.EncodeStatus(eventType.String(), c.clientID, obj)
+		evt, err = encoder.EncodeStatus(eventType.String(), c.clusterName, obj)
 		if err != nil {
 			return err
 		}
@@ -317,7 +325,7 @@ func (c *MessageQueueClient[T]) resyncStatus(ctx context.Context, gvr GroupVersi
 		Action:               ResyncResponseAction,
 	}
 
-	objs, err := c.lister.List(c.clientID, c.clusterName)
+	objs, err := c.lister.List(c.source, c.clusterName)
 	if err != nil {
 		return err
 	}
@@ -404,21 +412,30 @@ func (c *MessageQueueClient[T]) generateStatusEvent(source, clusterName string, 
 
 // TODO support more protocols
 func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cloudevents.Event) context.Context {
-	resyncRespTopic, err := evt.Context.GetExtension(resyncResTopicKey)
+	resyncRespTopic, err := evt.Context.GetExtension(resyncRespTopicKey)
 	if err != nil {
-		klog.Infof("the %s is not found, %v", err)
+		klog.Warningf("the %s is not found, %v", err)
 		return ctx
 	}
 
-	return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clientID, -1))
-}
-
-func (c *MessageQueueClient[T]) getObj(resourceID string) (obj T, exists bool, err error) {
-	objs, err := c.lister.List(c.clientID, c.clusterName)
+	eventType, err := ParseCloudEventType(evt.Context.GetType())
 	if err != nil {
-		return obj, false, err
+		klog.Warningf("failed to parse cloud event type, %v", err)
+		return ctx
 	}
 
+	switch eventType.SubResource {
+	case SubResourceSpec:
+		return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.sourceHash, -1))
+	case SubResourceStatus:
+		return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
+	default:
+		klog.Errorf("unsupported event type %s", eventType)
+		return ctx
+	}
+}
+
+func (c *MessageQueueClient[T]) getObj(resourceID string, objs []T) (obj T, exists bool) {
 	for _, obj := range objs {
 		if string(obj.GetUID()) == resourceID {
 			return obj, true
