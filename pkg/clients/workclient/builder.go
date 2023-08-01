@@ -51,8 +51,8 @@ type WorkClientBuilder struct {
 	hubKubeconfig *rest.Config
 	mqttOptions   *mqtt.MQTTClientOptions
 	eventTypes    []mqclient.GroupVersionResource
-	source        string
 	clusterName   string
+	source        string
 	restMapper    meta.RESTMapper
 }
 
@@ -118,7 +118,9 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 			lister,
 			hashGetter,
 		)
-		mqClient.WithClusterName(b.clusterName)
+		if b.clusterName != "" {
+			mqClient.WithClusterName(b.clusterName)
+		}
 
 		for _, gvr := range b.eventTypes {
 			if gvr == ManifestBundleGVR {
@@ -137,7 +139,7 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 		watcher := watcher.NewManifestWorkWatcher()
 
 		ctxGetter := mqtt.NewMQTTContextGetter()
-		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes)
+		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes, b.source)
 		workClientSet.workV1 = &workV1Client{cloudEventsManifestWorks: manifestWorkClient}
 
 		go func() {

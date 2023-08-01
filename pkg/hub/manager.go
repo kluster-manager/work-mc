@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	workinformers "open-cluster-management.io/api/client/work/informers/externalversions"
 	"open-cluster-management.io/work/pkg/clients/mqclient/protocol/mqtt"
 	"open-cluster-management.io/work/pkg/clients/workclient"
+	"open-cluster-management.io/work/pkg/helper"
 	"open-cluster-management.io/work/pkg/hub/controllers/manifestworkreplicasetcontroller"
 )
 
@@ -38,8 +40,8 @@ func (o *WorkHubManagerOptions) AddFlags(cmd *cobra.Command) {
 
 // RunWorkHubManager starts the controllers on hub.
 func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
-	// TODO get source id
-	hubWorkClientBuilder := workclient.NewWorkClientBuilder("hub").
+	sourceHash := helper.HubHash(controllerContext.KubeConfig.Host)
+	hubWorkClientBuilder := workclient.NewWorkClientBuilder(fmt.Sprintf("%s-manifestworkreplicaset-controller", sourceHash[:8])).
 		WithHubKubeConfig(controllerContext.KubeConfig).
 		WithMQTTOptions(o.mqttOptions)
 
