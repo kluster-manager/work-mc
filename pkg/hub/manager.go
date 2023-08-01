@@ -2,6 +2,7 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"time"
 
@@ -40,11 +41,9 @@ func (o *WorkHubManagerOptions) AddFlags(cmd *cobra.Command) {
 // RunWorkHubManager starts the controllers on hub.
 func (o *WorkHubManagerOptions) RunWorkHubManager(ctx context.Context, controllerContext *controllercmd.ControllerContext) error {
 	sourceHash := helper.HubHash(controllerContext.KubeConfig.Host)
-	hubWorkClientBuilder := workclient.NewWorkClientBuilder().
+	hubWorkClientBuilder := workclient.NewWorkClientBuilder(fmt.Sprintf("%s-manifestworkreplicaset-controller", sourceHash[:8])).
 		WithHubKubeConfig(controllerContext.KubeConfig).
-		WithMQTTOptions(o.mqttOptions).
-		WithSource("manifestworkreplicaset-controller").
-		WithSourceHash(string(sourceHash[:8]))
+		WithMQTTOptions(o.mqttOptions)
 
 	enableManifestBundle := os.Getenv("ENABLE_MANIFEST_BUNDLE_EVENT")
 	if enableManifestBundle == "true" || enableManifestBundle == "yes" {

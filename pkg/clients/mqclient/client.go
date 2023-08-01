@@ -26,13 +26,12 @@ type MessageQueueClient[T ManifestObject] struct {
 	decoders         map[GroupVersionResource]Decoder[T]
 	encoders         map[GroupVersionResource]Encoder[T]
 	statusHashGetter StatusHashGetter[T]
-	clusterName      string
-	sourceHash       string
 	source           string
+	clusterName      string
 }
 
 func NewMessageQueueClient[T ManifestObject](
-	clusterName, sourceHash, source string,
+	source string,
 	subClient, pubClinet cloudevents.Client,
 	lister Lister[T],
 	statusHashGetter StatusHashGetter[T],
@@ -44,18 +43,12 @@ func NewMessageQueueClient[T ManifestObject](
 		decoders:         make(map[GroupVersionResource]Decoder[T]),
 		encoders:         make(map[GroupVersionResource]Encoder[T]),
 		statusHashGetter: statusHashGetter,
-		clusterName:      clusterName,
-		sourceHash:       sourceHash,
 		source:           source,
 	}
 }
 
-func (c *MessageQueueClient[T]) GetSourceHash() string {
-	return c.sourceHash
-}
-
-func (c *MessageQueueClient[T]) GetClusterName() string {
-	return c.clusterName
+func (c *MessageQueueClient[T]) WithClusterName(clusterName string) {
+	c.clusterName = clusterName
 }
 
 func (c *MessageQueueClient[T]) WithEventDataHandler(gvr GroupVersionResource, encoder Encoder[T], decoder Decoder[T]) {
@@ -71,7 +64,7 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		evt.SetSource(c.clusterName)
+		evt.SetSource(c.source)
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
 			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/+/clusters/%s/spec", c.clusterName))
@@ -100,10 +93,10 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			return fmt.Errorf("failed to set data to cloud event: %v", err)
 		}
 	case SubResourceStatus:
-		evt.SetSource(fmt.Sprintf("%s/%s", c.sourceHash, c.source))
+		evt.SetSource(c.source)
 		if len(cloudeventscontext.TopicFrom(ctx)) != 0 {
 			//TODO set the topic from outside
-			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/%s/clusters/+/status", c.sourceHash))
+			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/%s/clusters/+/status", c.source))
 		}
 
 		// TODO list objets from all clusters
@@ -141,8 +134,6 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 }
 
 func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEventType, obj T) error {
-	topic := cloudeventscontext.TopicFrom(ctx)
-	klog.Infof("publishing event to topic %s", topic)
 	encoder, ok := c.encoders[eventType.GroupVersionResource]
 	if !ok {
 		return fmt.Errorf("failed to find the encoder for event type %s", eventType)
@@ -152,12 +143,12 @@ func (c *MessageQueueClient[T]) Publish(ctx context.Context, eventType CloudEven
 	var err error
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		evt, err = encoder.EncodeSpec(eventType.String(), fmt.Sprintf("%s/%s", c.sourceHash, c.source), obj)
+		evt, err = encoder.EncodeSpec(eventType.String(), c.source, obj)
 		if err != nil {
 			return err
 		}
 	case SubResourceStatus:
-		evt, err = encoder.EncodeStatus(eventType.String(), c.clusterName, obj)
+		evt, err = encoder.EncodeStatus(eventType.String(), c.source, obj)
 		if err != nil {
 			return err
 		}
@@ -426,7 +417,7 @@ func (c *MessageQueueClient[T]) toCloudEventContext(ctx context.Context, evt *cl
 
 	switch eventType.SubResource {
 	case SubResourceSpec:
-		return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.sourceHash, -1))
+		return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.source, -1))
 	case SubResourceStatus:
 		return cloudeventscontext.WithTopic(ctx, strings.Replace(fmt.Sprintf("%s", resyncRespTopic), "+", c.clusterName, -1))
 	default:

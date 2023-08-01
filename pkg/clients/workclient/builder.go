@@ -8,8 +8,6 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 
-	cloudevents "github.com/cloudevents/sdk-go/v2"
-
 	workclientset "open-cluster-management.io/api/client/work/clientset/versioned"
 	workv1 "open-cluster-management.io/api/work/v1"
 	"open-cluster-management.io/work/pkg/clients/mqclient"
@@ -53,24 +51,15 @@ type WorkClientBuilder struct {
 	hubKubeconfig *rest.Config
 	mqttOptions   *mqtt.MQTTClientOptions
 	eventTypes    []mqclient.GroupVersionResource
-	sourceHash    string
 	clusterName   string
 	source        string
 	restMapper    meta.RESTMapper
 }
 
-func NewWorkClientBuilder() *WorkClientBuilder {
-	return &WorkClientBuilder{}
-}
-
-func (b *WorkClientBuilder) WithSource(source string) *WorkClientBuilder {
-	b.source = source
-	return b
-}
-
-func (b *WorkClientBuilder) WithSourceHash(sourceHash string) *WorkClientBuilder {
-	b.sourceHash = sourceHash
-	return b
+func NewWorkClientBuilder(source string) *WorkClientBuilder {
+	return &WorkClientBuilder{
+		source: source,
+	}
 }
 
 func (b *WorkClientBuilder) WithClusterName(clusterName string) *WorkClientBuilder {
@@ -115,13 +104,7 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 	// override the workv1 client with cloud event MQTT client
 	if b.mqttOptions != nil && b.mqttOptions.BrokerHost != "" {
-		var subClient, pubClient cloudevents.Client
-		var err error
-		if b.clusterName != "" {
-			subClient, pubClient, err = b.mqttOptions.GetClients(ctx, b.clusterName)
-		} else {
-			subClient, pubClient, err = b.mqttOptions.GetClients(ctx, b.sourceHash)
-		}
+		subClient, pubClient, err := b.mqttOptions.GetClients(ctx, b.source)
 		if err != nil {
 			return nil, err
 		}
@@ -129,14 +112,15 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 		hashGetter := statushash.NewManifestWorkStatusHashGetter()
 
 		mqClient := mqclient.NewMessageQueueClient[*workv1.ManifestWork](
-			b.clusterName,
-			b.sourceHash,
 			b.source,
 			subClient,
 			pubClient,
 			lister,
 			hashGetter,
 		)
+		if b.clusterName != "" {
+			mqClient.WithClusterName(b.clusterName)
+		}
 
 		for _, gvr := range b.eventTypes {
 			if gvr == ManifestBundleGVR {
@@ -154,8 +138,8 @@ func (b *WorkClientBuilder) NewWorkClientHolder(ctx context.Context) (*WorkClien
 
 		watcher := watcher.NewManifestWorkWatcher()
 
-		ctxGetter := mqtt.NewMQTTContextGetter(b.clusterName, b.sourceHash)
-		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes)
+		ctxGetter := mqtt.NewMQTTContextGetter()
+		manifestWorkClient := NewCloudEventsManifestWorks(mqClient, ctxGetter, lister, watcher, b.eventTypes, b.source)
 		workClientSet.workV1 = &workV1Client{cloudEventsManifestWorks: manifestWorkClient}
 
 		go func() {

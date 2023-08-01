@@ -19,13 +19,13 @@ import (
 // topics:
 // sources/+/clusters/+/spec
 // sources/+/clusters/+/status
-// sources/+/clusters/+/specresync
+// sources/clusters/+/specresync
 // sources/+/clusters/statusresync
 const (
-	ManifestsTopic             = "sources/+/clusters/+/spec"
-	ManifestsStatusTopic       = "sources/+/clusters/+/status"
-	ResyncManifestsTopic       = "sources/+/clusters/+/specresync"
-	ResyncManifestsStatusTopic = "sources/+/clusters/statusresync"
+	SpecTopic         = "sources/+/clusters/+/spec"
+	StatusTopic       = "sources/+/clusters/+/status"
+	SpecResyncTopic   = "sources/clusters/+/specresync"
+	StatusResyncTopic = "sources/+/clusters/statusresync"
 )
 
 type MQTTClientOptions struct {
@@ -114,16 +114,16 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID, mqclientID st
 	}
 
 	// hub sub topics:
-	// - sources/<sourceHash>/clusters/+/status    receive the workload status from spoke clusters
-	// - sources/+/clusters/+/specresync           receive the workload specresync request from spoke clusters
-	subTopic := replaceNth(ManifestsStatusTopic, "+", clientID, 1)
-	resyncResponseTopic := ResyncManifestsTopic
+	// - sources/<source>/clusters/+/status    receive the workload status from spoke clusters
+	// - sources/clusters/+/specresync         receive the workload specresync request from spoke clusters
+	subTopic := strings.Replace(StatusTopic, "+", clientID, 1)
+	resyncResponseTopic := SpecResyncTopic
 	if o.clusterName != "" {
 		// spoke sub topics:
 		// - sources/+/clusters/<clusterName>/spec    receive the workload spec from sources
 		// - sources/+/clusters/statusresync          receive the workload statusresync request from sources
-		subTopic = replaceNth(ManifestsTopic, "+", clientID, 2)
-		resyncResponseTopic = ResyncManifestsStatusTopic
+		subTopic = replaceNth(SpecTopic, "+", clientID, 2)
+		resyncResponseTopic = StatusResyncTopic
 	}
 
 	p, err := cemqtt.New(ctx, cc, cp, "", []string{subTopic, resyncResponseTopic}, byte(qos), false)
