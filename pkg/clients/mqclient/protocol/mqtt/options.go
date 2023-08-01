@@ -122,7 +122,7 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID, mqclientID st
 		// spoke sub topics:
 		// - sources/+/clusters/<clusterName>/spec    receive the workload spec from sources
 		// - sources/+/clusters/statusresync          receive the workload statusresync request from sources
-		subTopic = replaceNth(SpecTopic, "+", clientID, 2)
+		subTopic = replaceNth(SpecTopic, "+", o.clusterName, 2)
 		resyncResponseTopic = StatusResyncTopic
 	}
 
