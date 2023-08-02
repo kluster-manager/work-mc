@@ -113,15 +113,15 @@ func (o *MQTTClientOptions) connect(ctx context.Context, clientID, mqclientID st
 		Conn: conn,
 	}
 
-	// hub sub topics:
-	// - sources/<source>/clusters/+/status    receive the workload status from spoke clusters
-	// - sources/clusters/+/specresync         receive the workload specresync request from spoke clusters
+	// hub sub topics
+	// - `sources/<source>/clusters/+/status` to receive the resources status from spoke clusters
+	// - `sources/clusters/+/specresync` to receive the resources spec resync request from spoke clusters
 	subTopic := strings.Replace(StatusTopic, "+", clientID, 1)
 	resyncResponseTopic := SpecResyncTopic
 	if o.clusterName != "" {
-		// spoke sub topics:
-		// - sources/+/clusters/<clusterName>/spec    receive the workload spec from sources
-		// - sources/+/clusters/statusresync          receive the workload statusresync request from sources
+		// spoke sub topics
+		// - `sources/+/clusters/<clusterName>/spec` to receive the resources spec from sources
+		// - `sources/+/clusters/statusresync` to receive the resources status resync request from sources
 		subTopic = replaceNth(SpecTopic, "+", o.clusterName, 2)
 		resyncResponseTopic = StatusResyncTopic
 	}

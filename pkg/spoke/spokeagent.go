@@ -107,7 +107,6 @@ func (o *WorkloadAgentOptions) RunWorkloadAgent(ctx context.Context, controllerC
 		return err
 	}
 
-	// TODO get source id
 	hubWorkClientHolder, err := workclient.NewWorkClientBuilder(fmt.Sprintf("%s-work-agent", o.SpokeClusterName)).
 		WithHubKubeConfig(hubKubeConfig).
 		WithMQTTOptions(o.mqttOptions).
