@@ -42,29 +42,29 @@ func (d *ManifestBundleDecoder) WithClusterName(clusterName string) *ManifestBun
 }
 
 func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
-	resourceID, err := evt.Context.GetExtension("resourceID")
+	resourceID, err := evt.Context.GetExtension("resourceid")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceid extension: %v", err)
 	}
 
 	resourceIDStr, ok := resourceID.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceID - %v to string", resourceID)
+		return nil, fmt.Errorf("failed to convert resourceid - %v to string", resourceID)
 	}
 
-	resourceVersion, err := evt.Context.GetExtension("resourceVersion")
+	resourceVersion, err := evt.Context.GetExtension("resourceversion")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceVersion extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceversion extension: %v", err)
 	}
 
 	resourceVersionStr, ok := resourceVersion.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to string", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to string", resourceVersion)
 	}
 
 	resourceVersionInt, err := strconv.ParseInt(resourceVersionStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to int64", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to int64", resourceVersion)
 	}
 
 	eventType, err := mqclient.ParseCloudEventType(evt.Type())
@@ -87,15 +87,15 @@ func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.Mani
 		},
 	}
 
-	deletionTimestamp, err := evt.Context.GetExtension("deletionTimestamp")
+	deletionTimestamp, err := evt.Context.GetExtension("deletiontimestamp")
 	if err == nil {
 		deletionTimestampStr, ok := deletionTimestamp.(string)
 		if !ok {
-			return nil, fmt.Errorf("failed to convert deletionTimestamp - %v to time.Time", deletionTimestamp)
+			return nil, fmt.Errorf("failed to convert deletiontimestamp - %v to time.Time", deletionTimestamp)
 		}
 		deletionTimestampVal, err := time.Parse(time.RFC3339, deletionTimestampStr)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse deletionTimestamp - %v to time.Time", deletionTimestamp)
+			return nil, fmt.Errorf("failed to parse deletiontimestamp - %v to time.Time", deletionTimestamp)
 		}
 		work.DeletionTimestamp = &metav1.Time{Time: deletionTimestampVal}
 		return work, nil
@@ -127,29 +127,29 @@ func (d *ManifestBundleDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.Mani
 }
 
 func (d *ManifestBundleDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
-	resourceID, err := evt.Context.GetExtension("resourceID")
+	resourceID, err := evt.Context.GetExtension("resourceid")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceid extension: %v", err)
 	}
 
 	resourceIDStr, ok := resourceID.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceID - %v to string", resourceID)
+		return nil, fmt.Errorf("failed to convert resourceid - %v to string", resourceID)
 	}
 
-	resourceVersion, err := evt.Context.GetExtension("resourceVersion")
+	resourceVersion, err := evt.Context.GetExtension("resourceversion")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceVersion extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceversion extension: %v", err)
 	}
 
 	resourceVersionStr, ok := resourceVersion.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to string", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to string", resourceVersion)
 	}
 
 	resourceVersionInt, err := strconv.ParseInt(resourceVersionStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to int64", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to int64", resourceVersion)
 	}
 
 	data := evt.Data()
@@ -193,29 +193,29 @@ func (d *ManifestDecoder) WithClusterName(clusterName string) *ManifestDecoder {
 }
 
 func (d *ManifestDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
-	resourceID, err := evt.Context.GetExtension("resourceID")
+	resourceID, err := evt.Context.GetExtension("resourceid")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceid extension: %v", err)
 	}
 
 	resourceIDStr, ok := resourceID.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceID - %v to string", resourceID)
+		return nil, fmt.Errorf("failed to convert resourceid - %v to string", resourceID)
 	}
 
-	resourceVersion, err := evt.Context.GetExtension("resourceVersion")
+	resourceVersion, err := evt.Context.GetExtension("resourceversion")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceVersion extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceversion extension: %v", err)
 	}
 
 	resourceVersionStr, ok := resourceVersion.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to string", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to string", resourceVersion)
 	}
 
 	resourceVersionInt, err := strconv.ParseInt(resourceVersionStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to int64", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to int64", resourceVersion)
 	}
 
 	eventType, err := mqclient.ParseCloudEventType(evt.Type())
@@ -238,15 +238,15 @@ func (d *ManifestDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWo
 		},
 	}
 
-	deletionTimestamp, err := evt.Context.GetExtension("deletionTimestamp")
+	deletionTimestamp, err := evt.Context.GetExtension("deletiontimestamp")
 	if err == nil {
 		deletionTimestampStr, ok := deletionTimestamp.(string)
 		if !ok {
-			return nil, fmt.Errorf("failed to convert deletionTimestamp - %v to time.Time", deletionTimestamp)
+			return nil, fmt.Errorf("failed to convert deletiontimestamp - %v to time.Time", deletionTimestamp)
 		}
 		deletionTimestampVal, err := time.Parse(time.RFC3339, deletionTimestampStr)
 		if err != nil {
-			return nil, fmt.Errorf("failed to parse deletionTimestamp - %v to time.Time", deletionTimestamp)
+			return nil, fmt.Errorf("failed to parse deletiontimestamp - %v to time.Time", deletionTimestamp)
 		}
 		work.DeletionTimestamp = &metav1.Time{Time: deletionTimestampVal}
 		return work, nil
@@ -322,29 +322,29 @@ func (d *ManifestDecoder) DecodeSpec(evt *cloudevents.Event) (*workv1.ManifestWo
 }
 
 func (d *ManifestDecoder) DecodeStatus(evt *cloudevents.Event) (*workv1.ManifestWork, error) {
-	resourceID, err := evt.Context.GetExtension("resourceID")
+	resourceID, err := evt.Context.GetExtension("resourceid")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceID extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceid extension: %v", err)
 	}
 
 	resourceIDStr, ok := resourceID.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceID - %v to string", resourceID)
+		return nil, fmt.Errorf("failed to convert resourceid - %v to string", resourceID)
 	}
 
-	resourceVersion, err := evt.Context.GetExtension("resourceVersion")
+	resourceVersion, err := evt.Context.GetExtension("resourceversion")
 	if err != nil {
-		return nil, fmt.Errorf("failed to get resourceVersion extension: %v", err)
+		return nil, fmt.Errorf("failed to get resourceversion extension: %v", err)
 	}
 
 	resourceVersionStr, ok := resourceVersion.(string)
 	if !ok {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to string", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to string", resourceVersion)
 	}
 
 	resourceVersionInt, err := strconv.ParseInt(resourceVersionStr, 10, 64)
 	if err != nil {
-		return nil, fmt.Errorf("failed to convert resourceVersion - %v to int64", resourceVersion)
+		return nil, fmt.Errorf("failed to convert resourceversion - %v to int64", resourceVersion)
 	}
 
 	work := &workv1.ManifestWork{

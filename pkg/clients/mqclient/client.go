@@ -69,7 +69,7 @@ func (c *MessageQueueClient[T]) Resync(ctx context.Context, eventType CloudEvent
 			//TODO set the topic from outside
 			evt.SetExtension(resyncRespTopicKey, fmt.Sprintf("sources/+/clusters/%s/spec", c.clusterName))
 		}
-		evt.SetExtension("clusterName", c.clusterName)
+		evt.SetExtension("clustername", c.clusterName)
 
 		objs, err := c.lister.List(c.source, c.clusterName)
 		if err != nil {
@@ -216,7 +216,7 @@ func (c *MessageQueueClient[T]) Subscribe(ctx context.Context, handlers ...Resou
 				}
 			}
 		case SubResourceStatus:
-			clusterName, err := evt.Context.GetExtension("clusterName")
+			clusterName, err := evt.Context.GetExtension("clustername")
 			if err != nil {
 				klog.Errorf("failed to find cluster name, %v", err)
 				return
@@ -262,7 +262,7 @@ func (c *MessageQueueClient[T]) resyncSpecs(ctx context.Context, gvr GroupVersio
 		Action:               ResyncResponseAction,
 	}
 
-	clusterName, err := evt.Context.GetExtension("clusterName")
+	clusterName, err := evt.Context.GetExtension("clustername")
 	if err != nil {
 		return err
 	}
