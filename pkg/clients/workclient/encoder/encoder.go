@@ -31,11 +31,11 @@ func (d *ManifestBundleEncoder) EncodeSpec(eventType, source string, work *workv
 	evt.SetTime(time.Now())
 	evt.SetDataContentType("application/json")
 
-	evt.SetExtension("resourceID", string(work.UID))
-	evt.SetExtension("resourceVersion", work.ResourceVersion)
+	evt.SetExtension("resourceid", string(work.UID))
+	evt.SetExtension("resourceversion", work.ResourceVersion)
 
 	if !work.DeletionTimestamp.IsZero() {
-		evt.SetExtension("deletionTimestamp", work.DeletionTimestamp.Time)
+		evt.SetExtension("deletiontimestamp", work.DeletionTimestamp.Time)
 		return &evt, nil
 	}
 
@@ -59,9 +59,9 @@ func (d *ManifestBundleEncoder) EncodeStatus(eventType, source string, work *wor
 	evt.SetType(eventType)
 	evt.SetTime(time.Now())
 
-	evt.SetExtension("resourceID", string(work.UID))
-	evt.SetExtension("resourceVersion", work.ResourceVersion)
-	evt.SetExtension("clusterName", work.Namespace)
+	evt.SetExtension("resourceid", string(work.UID))
+	evt.SetExtension("resourceversion", work.ResourceVersion)
+	evt.SetExtension("clustername", work.Namespace)
 
 	manifestsStatus := &payload.ManifestStatus{
 		Conditions:     work.Status.Conditions,
@@ -90,11 +90,11 @@ func (d *ManifestEncoder) EncodeSpec(eventType, source string, work *workv1.Mani
 	evt.SetType(eventType)
 	evt.SetTime(time.Now())
 
-	evt.SetExtension("resourceID", string(work.UID))
-	evt.SetExtension("resourceVersion", work.ResourceVersion)
+	evt.SetExtension("resourceid", string(work.UID))
+	evt.SetExtension("resourceversion", work.ResourceVersion)
 
 	if !work.GetDeletionTimestamp().IsZero() {
-		evt.SetExtension("deletionTimestamp", work.GetDeletionTimestamp().Time)
+		evt.SetExtension("deletiontimestamp", work.GetDeletionTimestamp().Time)
 		return &evt, nil
 	}
 
@@ -127,9 +127,9 @@ func (d *ManifestEncoder) EncodeStatus(eventType, source string, work *workv1.Ma
 	evt.SetTime(time.Now())
 	evt.SetDataContentType("application/json")
 
-	evt.SetExtension("resourceID", string(work.UID))
-	evt.SetExtension("resourceVersion", work.ResourceVersion)
-	evt.SetExtension("clusterName", work.Namespace)
+	evt.SetExtension("resourceid", string(work.UID))
+	evt.SetExtension("resourceversion", work.ResourceVersion)
+	evt.SetExtension("clustername", work.Namespace)
 
 	resourceStatusPayload := &payload.ResourceStatus{
 		ReconcileStatus: payload.ReconcileStatus{
